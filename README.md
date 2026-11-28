@@ -50,7 +50,7 @@ Python 和 Node.js 已随包提供。
 
 油猴模式还提供「仅模拟流程」，只记录页面启动和脚本进度，不执行搜索，适合首次熟悉流程。
 
-![油猴脚本模式的设置界面，显示浏览器选择、安装教程和两个自动启动开关](docs/mode-userscript.png)
+![油猴模式设置展示「检查脚本连接」按钮、已连接状态和已勾选的「仅模拟流程」](docs/mode-userscript.png)
 
 打开 Rewards 后，网页右下角会显示「Rewards 助手」。下图展示了助手在公开页面上的待机界面。
 
@@ -120,9 +120,9 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 ### 总览与运行记录
 
-![总览顶栏显示账号和通知，余额卡片提供同步余额](docs/home-latest-v015.jpg)
+![总览中的账号健康卡片显示需重新登录、已暂停和最近失败的账号数量](docs/home-overview.png)
 
-在总览可以查看当前余额、今日新增、积分走势和最近动作。顶栏提供账号切换、通知和任务控制。需要查询最新积分时，可点击余额卡片上的「同步余额」。
+在总览可查看余额、积分走势和最近运行。点击「同步余额」查询当前账号积分。「账号健康」汇总需要重新登录、已暂停和最近失败的账号，点击「查看账号」可进入账号页处理。
 
 「同步余额」使用选中账号的已保存会话查询微软积分。余额卡片会标明来自任务日志或在线同步及其时间。任务运行时，首页显示各正在运行的账号、阶段和已完成数。有可比的成功历史时也会显示预计剩余时间。
 
@@ -338,31 +338,7 @@ python desktop.py
 
 使用全自动模式时，打开「账号 → 添加账号」，输入微软账号邮箱，在弹出的窗口完成登录。登录会话保存到本机 `data/sessions/`，账号配置由面板写入 `data/`。
 
-## 目录结构
-
-```
-RewardsApp/
-├─ desktop.py            无边框窗口外壳：单实例、几何记忆、图标、快捷方式
-├─ scheduler.py          定时守护（独立进程，无窗口常驻）
-├─ Rewards.bat           Windows 启动器
-├─ Run-Task.bat          静默跑一次任务（开机自启脚本会调它）
-├─ panel/
-│  ├─ server.py          本地 HTTP 接口 + 静态服务（127.0.0.1:8765）
-│  ├─ accounts.py        账号存取、DPAPI 加解密、生成 .env
-│  ├─ schedule.py        定时设置：模式、多时间点、跳过今天、开机启动项
-│  └─ index.html         全部界面（单文件，无框架无构建）
-├─ assets/               图标（png/ico）与生成脚本
-├─ docs/                 README 截图
-├─ app/                  ← 上游项目，自行放置，不入库
-├─ browser/              ← Patchright Chromium，Windows 桌面版按需下载，不入库
-└─ data/                 ← 运行时数据，不入库
-   ├─ .env               账号配置（工具读取）
-   ├─ accounts.json      账号表（密码字段为 DPAPI 密文）
-   ├─ sessions/          登录会话（SQLite）
-   ├─ config.json        任务与节奏配置
-   ├─ schedule.json      定时设置
-   └─ prefs.json         界面偏好（主题、窗口尺寸）
-```
+目录结构、接口和调试方法见[开发文档](docs/DEVELOPMENT.md)。
 
 ## 工作原理
 
@@ -394,35 +370,6 @@ RewardsApp/
 | 监听范围 | Windows 和 Linux 直接启动时监听本机。Docker 在容器内监听所有接口，默认只映射到宿主机的 `127.0.0.1` |
 | 响应脱敏 | 账号接口用 `hasPassword` 等字段表示凭据是否存在，响应中不包含密码正文 |
 | `.env` | 由 `accounts.json` 生成，供上游脚本读取，因此是明文——只放在本机 `data/` 下 |
-
-## 本地接口
-
-便于脚本化或自己做前端。全部需令牌。
-
-| 方法 | 路径 | 作用 |
-|---|---|---|
-| GET | `/api/status` | 运行状态、余额、动作、错误、缓存体积 |
-| GET | `/api/actions?limit=800` | 全量动作记录 |
-| GET/POST | `/api/config` `/api/config/batch` | 读取 / 批量保存任务配置 |
-| GET | `/api/accounts` | 账号列表（脱敏） |
-| POST | `/api/accounts/*` | `add` `update` `remove` `switch` `toggle` `bulk` |
-| GET/POST | `/api/schedule` | 读取 / 保存定时；另有 `/api/schedule/skip` |
-| GET | `/api/logs?lines=800` | 日志（含级别标记） |
-| POST | `/api/run` `/api/stop` | 开始 / 停止任务，可带 `{"only":"邮箱"}` 只跑一个账号 |
-| GET | `/api/selftest` | 8 项环境自检 |
-| POST | `/api/cache/clean` | 清理登录缓存 |
-| POST | `/api/window/close` | 关闭窗口（桌面模式下可用） |
-
-## 开发
-
-- 后端零依赖（只用标准库），改完 `server.py` 重启即可
-- 前端是单文件 `panel/index.html`，无构建步骤，改完刷新页面
-- 调试接口示例：
-
-```powershell
-$k = Get-Content data\.api-token -Raw
-curl "http://127.0.0.1:8765/api/status?k=$k"
-```
 
 ## 许可
 
