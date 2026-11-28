@@ -117,7 +117,8 @@ jobs:
           $env:REWARDS_DATA_DIR = Join-Path $bundle 'test-data'
           $log = Join-Path $bundle 'server.log'
           $errors = Join-Path $bundle 'server-errors.log'
-          $server = Start-Process -FilePath $python -ArgumentList @('-B', '-X', 'utf8', '-u', 'panel/server.py') -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError $errors
+          $arguments = '-B -X utf8 -u -c "import sys; sys.path.insert(0, ''panel''); import server; server.main()"'
+          $server = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError $errors
           try {
             & $python -B tools/smoke-panel.py windows (Join-Path $env:REWARDS_DATA_DIR '.api-token')
             if ($LASTEXITCODE) { throw 'Windows portable panel smoke test failed' }

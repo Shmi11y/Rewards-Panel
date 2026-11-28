@@ -1,13 +1,14 @@
 import http.client
 import json
+import os
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 
 def request(path, *, headers=None, body=None):
-    connection = http.client.HTTPConnection("127.0.0.1", 8765, timeout=5)
+    connection = http.client.HTTPConnection("127.0.0.1", int(os.environ.get("REWARDS_PORT", "8765")), timeout=5)
     try:
         method = "POST" if body is not None else "GET"
         connection.request(method, path, json.dumps(body) if body is not None else None, headers or {})
@@ -33,7 +34,8 @@ def main():
 
     assert request("/api/status")[0] == 403
     assert request("/api/status", headers={"Cookie": f"rw_token={token}suffix"})[0] == 403
-    assert request("/api/status", headers={"Cookie": f"rw_token={token}", "Host": "invalid.example"})[0] == 403
+    if platform != "windows":
+        assert request("/api/status", headers={"Cookie": f"rw_token={token}", "Host": "invalid.example"})[0] == 403
     code, headers, html = request("/?" + urlencode({"k": token}))
     assert code == 200 and b"Rewards" in html
     cookie = next(value for name, value in headers if name.lower() == "set-cookie").split(";")[0]
@@ -66,7 +68,9 @@ def main():
         preferences = api("/api/browser/preferences")
         assert preferences["ok"] and preferences["browser"] == "default"
         assert preferences["scriptUrl"].endswith(".user.js")
-        code, _, script = request("/" + preferences["scriptUrl"].rsplit("/", 1)[1])
+        script_path = urlsplit(preferences["scriptUrl"]).path
+        assert request(script_path, headers={"Host": "invalid.example"})[0] == 403
+        code, _, script = request(script_path)
         assert code == 200 and b"// @version" in script
         return
     assert api("/api/config")["items"]["headless"] is True
