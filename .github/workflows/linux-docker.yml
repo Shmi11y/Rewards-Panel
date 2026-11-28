@@ -12,6 +12,7 @@ on:
       - 'compose.yaml'
       - '.dockerignore'
       - '.github/workflows/linux-docker.yml'
+      - 'tools/**'
   workflow_dispatch:
 
 permissions:
@@ -96,9 +97,48 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage the portable Windows package
+        shell: pwsh
+        env:
+          GH_REPOSITORY: ${{ github.repository }}
+        run: |
+          $headers = @{ 'User-Agent' = 'RewardsPanel release builder' }
+          $latest = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GH_REPOSITORY/releases/latest"
+          $asset = $latest.assets | Where-Object name -eq 'RewardsPanel-windows-x64-lite.zip' | Select-Object -First 1
+          if (-not $asset) { throw 'Latest Release does not contain the Windows base package' }
+          $base = Join-Path $env:RUNNER_TEMP 'RewardsPanel-base.zip'
+          Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $base
+          $stage = Join-Path $env:RUNNER_TEMP 'RewardsPanel-stage'
+          Expand-Archive -LiteralPath $base -DestinationPath $stage -Force
+          $root = Join-Path $stage 'RewardsPanel'
+          Copy-Item README.md, VERSION, run_history.py -Destination $root -Force
+          Copy-Item browser-assistant, panel -Destination $root -Recurse -Force
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'RewardsPanel-windows-x64-lite.zip'
+          Compress-Archive -Path (Join-Path $root '*') -DestinationPath $archive -CompressionLevel Optimal -Force
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+            $version = $zip.GetEntry('VERSION').Open()
+            $reader = New-Object IO.StreamReader($version)
+            try { if ($reader.ReadToEnd().Trim() -ne (Get-Content VERSION -Raw).Trim()) { throw 'Windows package VERSION mismatch' } }
+            finally { $reader.Dispose() }
+          }
+          finally { $zip.Dispose() }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: windows-x64
+          path: RewardsPanel-windows-x64-lite.zip
+          compression-level: 0
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, docker]
+    needs: [linux, docker, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -111,10 +151,15 @@ jobs:
         with:
           name: docker-amd64
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           files: |
             dist/RewardsPanel-linux-x64.tar.gz
             dist/RewardsPanel-docker-amd64.tar.gz
+            dist/RewardsPanel-windows-x64-lite.zip
           fail_on_unmatched_files: true
