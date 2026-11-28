@@ -10,6 +10,11 @@ from pathlib import Path
 import run_history
 
 LOG_WINDOW = 64 * 1024
+REPORT_FIELDS = (
+    "便携版和任务引擎版本",
+    "启动时间、已知启动阶段、下载组件与百分比、失败分类",
+    "最近一次失败或中断的时间、来源、结果、退出码、已知失败分类及账号结果数量",
+)
 STARTUP_HEADER = re.compile(r"\[([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})\] Rewards 启动")
 DOWNLOAD_PROGRESS = re.compile(r"PROGRESS (100|[0-9]{1,2})")
 STARTUP_STAGES = {
@@ -25,7 +30,8 @@ DOWNLOAD_COMPONENTS = {
 }
 FAILURE_STAGES = ("WebView2 配置失败", "Chromium 配置失败", "启动失败")
 RUN_SOURCES = {"manual": "手动", "daily": "定时", "boot": "开机"}
-RUN_STATUSES = {"failed": "失败", "partial": "部分失败", "interrupted": "中断"}
+RUN_STATUSES = {"failed": "失败", "partial": "部分失败", "interrupted": "中断",
+                "script_unclaimed": "脚本未接手", "script_risk_paused": "风险暂停"}
 ACCOUNT_STATUSES = {
     "success": "成功", "failed": "失败", "needs_login": "需重新登录",
     "skipped": "已跳过", "stopped": "已停止", "interrupted": "中断",

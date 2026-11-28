@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Rewards 每日任务助手
 // @namespace    brh.daily.tasks
-// @version      1.1.0
+// @version      1.2.0
 // @description  自动完成 Bing Rewards 每日搜索与每日活动：热搜与联想词双词源、高斯随机间隔、分组休息、拟人浏览、积分监控、风控自动暂停、跨天重置、多标签页锁、可视化控制台。
 // @match        *://www.bing.com/*
 // @match        *://cn.bing.com/*
@@ -10,6 +10,7 @@
 // @icon         https://www.bing.com/favicon.ico
 // @run-at       document-idle
 // @noframes
+// @grant        GM_info
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
@@ -32,7 +33,7 @@
 (function () {
     'use strict';
     const PANEL_BRIDGE = null;
-    const SCRIPT_VERSION = '1.1.0';
+    const SCRIPT_VERSION = '1.2.0';
 
     /* ============================================================
      * 0. 基础工具
@@ -209,6 +210,10 @@
         });
     }
 
+    const brands = navigator.userAgentData?.brands?.map(item => item.brand) || [];
+    const panelBrowser = /\bEdg\//.test(navigator.userAgent) || brands.includes('Microsoft Edge') ? 'msedge'
+        : brands.includes('Google Chrome') ? 'chrome' : brands.includes('Chromium') ? 'chromium' : '';
+
     async function panelRequest(action, details = {}) {
         if (!PANEL_BRIDGE || typeof GM_xmlhttpRequest !== 'function') return null;
         try {
@@ -218,7 +223,7 @@
                 GM_xmlhttpRequest({
                     method: 'POST', url: PANEL_BRIDGE.url, anonymous: true,
                     headers: { 'Content-Type': 'application/json', 'X-Rewards-Script': PANEL_BRIDGE.token },
-                    data: JSON.stringify({ action, ...details }),
+                    data: JSON.stringify({ action, version: SCRIPT_VERSION, page: location.hostname, browser: panelBrowser, manager: typeof GM_info === 'object' ? GM_info?.scriptHandler : '', ...details }),
                     onload: response => {
                         try { done(response.status === 200 ? JSON.parse(response.responseText) : null); }
                         catch { done(null); }
@@ -227,6 +232,96 @@
                 });
             });
         } catch { return null; }
+    }
+
+    function panelProgress(st) {
+        return {
+            count: Math.max(0, st.count - (st.runStartCount ?? st.count) - Number(!!st.pendingSearch)),
+            target: st.runTarget,
+            phase: st.phase,
+            points: st.pointsNow == null || st.runStartPoints == null ? null : st.pointsNow - st.runStartPoints,
+        };
+    }
+
+    function ownsPanelRun(st) {
+        return st.panelRun && st.panelTab === tabId();
+    }
+
+    let panelEvents = Promise.resolve(null);
+    function reportRun(action, details = {}, st = loadState()) {
+        if (!ownsPanelRun(st)) return Promise.resolve(null);
+        const payload = { runId: st.panelRun, lease: st.panelLease, progress: panelProgress(st), ...details };
+        panelEvents = panelEvents.then(() => panelRequest(action, payload));
+        return panelEvents;
+    }
+
+    let claiming = false;
+    async function prepareRun(trigger, intent, ticket = null) {
+        if (!PANEL_BRIDGE) return checkStart();
+        if (claiming) return false;
+        claiming = true;
+        try {
+            // A user's pause must be delivered before the same run can be resumed.
+            await panelEvents;
+            const st = loadState();
+            const resumeId = trigger === 'resume' ? st.panelRun : null;
+            if (!resumeId) {
+                st.runStartCount = st.count - Number(!!st.pendingSearch);
+                st.runStartPoints = st.pointsNow;
+                st.runTarget = intent === 'activity' ? 0 : Math.max(0, cfg.target - st.runStartCount);
+            }
+            const progress = { ...panelProgress(st), phase: intent === 'activity' ? 'activity' : 'search' };
+            const result = await panelRequest('claim', { trigger, intent, ticket, runId: resumeId, progress });
+            if (!result?.started) {
+                if (trigger !== 'page') {
+                    setStatus(result?.msg || '未能开始，请检查桌面面板连接、账号暂停和任务状态');
+                    render();
+                }
+                return false;
+            }
+            if (result.simulation) {
+                setStatus('模拟完成，可在桌面面板的运行记录查看报告');
+                render();
+                return false;
+            }
+            st.panelRun = result.runId;
+            st.panelLease = result.lease;
+            st.panelTab = tabId();
+            saveState(st);
+            if (!await checkStart()) {
+                if (!store.get('hold', '')) {
+                    await reportRun('finish', { status: 'interrupted', reason: '暂时无法确认微软登录状态' });
+                    clearPanelRun(result.runId);
+                }
+                return false;
+            }
+            return true;
+        } finally {
+            claiming = false;
+        }
+    }
+
+    function clearPanelRun(id) {
+        const st = loadState();
+        if (st.panelRun !== id) return;
+        st.panelRun = null;
+        st.panelLease = null;
+        st.panelTab = null;
+        saveState(st);
+    }
+
+    async function connectionHeartbeat() {
+        const st = loadState();
+        if (!ownsPanelRun(st) || st.paused || (!st.running && st.phase !== 'activity')) {
+            await panelRequest('heartbeat');
+            return;
+        }
+        const response = await reportRun('heartbeat', {}, st);
+        const current = loadState();
+        if (response && response.updated !== true && current.panelRun === st.panelRun && current.panelLease === st.panelLease && !current.paused) {
+            clearPanelRun(st.panelRun);
+            pauseRun('桌面面板上的记录已结束，已暂停', null);
+        }
     }
 
     /** 热搜榜 */
@@ -417,6 +512,7 @@
         const st = loadState();
         const previous = st.pointsNow;
         if (st.pointsBase == null) st.pointsBase = p;
+        if (ownsPanelRun(st) && st.runStartPoints == null) st.runStartPoints = p;
         st.pointsNow = p;
         if (previous != null && p > previous) st.noPoint = 0;
         else if (countMiss && previous != null) st.noPoint = (st.noPoint || 0) + 1;
@@ -489,16 +585,20 @@
     async function holdRun(reason) {
         if (!HOLD_TEXT[reason]) return;
         const previous = store.get('hold', '');
+        const current = loadState();
+        if (current.panelRun && !ownsPanelRun(current)) return;
         store.set('hold', reason);
-        pauseRun(HOLD_TEXT[reason] + '，已暂停');
-        const result = await panelRequest('hold', { reason });
-        if (!result?.active && previous !== reason) notify('Rewards 助手已暂停', HOLD_TEXT[reason]);
+        pauseRun(HOLD_TEXT[reason] + '，已暂停', null);
+        const st = loadState();
+        const result = await reportRun('hold', { reason }, st);
+        if (ownsPanelRun(st)) clearPanelRun(st.panelRun);
+        if (!result?.updated && previous !== reason) notify('Rewards 助手已暂停', HOLD_TEXT[reason]);
     }
 
     async function checkStart() {
         const state = await panelRequest('status');
         const held = store.get('hold', '');
-        if (state?.hold || (held && !state?.active)) {
+        if ((PANEL_BRIDGE && !state?.active) || state?.hold || (held && !state?.active)) {
             setStatus('已暂停，请先在微软官网确认账号状态，再恢复脚本');
             render();
             return false;
@@ -592,14 +692,14 @@
     async function pageCycle() {
         if (cycleRunning) return;
         const st0 = loadState();
-        if (!st0.running || st0.paused) { render(); return; }
+        if (!st0.running || st0.paused || (st0.panelRun && !ownsPanelRun(st0))) { render(); return; }
         if (!isOwnerTab()) { setStatus('另一标签页正在运行'); render(); return; }
         cycleRunning = true;
         try {
             const risk = detectRisk();
             if (risk) { await holdRun(risk); return; }
             if (Date.now() - (st0.sessionCheckedAt || 0) >= 60000 && !await checkStart()) {
-                if (!loadState().paused) pauseRun('暂时无法确认微软登录状态，已暂停');
+                if (!loadState().paused) pauseRun('暂时无法确认微软登录状态，已暂停', 'interrupted');
                 return;
             }
 
@@ -608,7 +708,7 @@
             const miss = true;
             const noPoint = updatePoints(miss);
             if (noPoint != null && noPoint >= cfg.tolerance) {
-                pauseRun(`连续 ${noPoint} 次未涨积分，已暂停`);
+                pauseRun(`连续 ${noPoint} 次未涨积分，已暂停`, 'interrupted');
                 notify('Rewards 助手已暂停', '连续多次未涨积分，请到微软官网检查账号状态');
                 return;
             }
@@ -631,6 +731,7 @@
             st = loadState();
             if (!st.running || st.paused || !isOwnerTab()) return;
             st.count += 1;
+            st.pendingSearch = true;
             st.currentWord = word;
             st.nextAt = Date.now() + waitMs;
             st.usedWords.push(word);
@@ -646,6 +747,7 @@
                 // 等待期间被暂停/停止：回滚这一次计数，避免恢复后重复计次
                 const rb = loadState();
                 rb.count = Math.max(0, rb.count - 1);
+                rb.pendingSearch = false;
                 const idx = rb.usedWords.lastIndexOf(word);
                 if (idx >= 0) rb.usedWords.splice(idx, 1);
                 if (!rb.pool.includes(word)) rb.pool.unshift(word);
@@ -655,7 +757,12 @@
             }
             const riskBeforeSearch = detectRisk();
             if (riskBeforeSearch) { await holdRun(riskBeforeSearch); return; }
-            if (isOwnerTab()) go(searchUrl(word));
+            const next = loadState();
+            if (next.running && !next.paused && isOwnerTab()) {
+                next.pendingSearch = false;
+                saveState(next);
+                go(searchUrl(word));
+            }
         } catch (e) {
             log('流程异常：' + (e && e.message ? e.message : e));
         } finally {
@@ -668,26 +775,12 @@
         const recovering = automatic && initial.paused && !!store.get('hold', '');
         if ((initial.running && !recovering) || initial.phase === 'activity'
             || (automatic && ((initial.paused && !recovering) || initial.phase === 'done' || initial.count >= cfg.target))) return;
-        if (!await checkStart()) return;
+        if (claiming || !acquireLock()) return;
+        if (!await prepareRun(automatic ? 'page' : 'manual', cfg.autoActivity ? 'search_activity' : 'search', ticket)) {
+            releaseLock();
+            return;
+        }
         const st = loadState();
-        if ((st.running && !recovering) || st.phase === 'activity' || !acquireLock()) return;
-        const remote = await panelRequest('status');
-        if (automatic && !(await panelRequest('claim', { ticket }))?.started) {
-            releaseLock();
-            return;
-        }
-        if (remote?.simulation) {
-            st.running = false;
-            st.paused = false;
-            st.phase = 'done';
-            st.nextAt = 0;
-            st.status = '模拟完成：未执行搜索';
-            saveState(st);
-            releaseLock();
-            panelRequest('finish', { status: 'success', points: 0, reason: st.status });
-            render();
-            return;
-        }
         st.running = true;
         st.paused = false;
         st.phase = 'search';
@@ -706,6 +799,7 @@
         const reason = detectRisk();
         if (reason) { await holdRun(reason); return; }
         st2.count += 1;
+        st2.pendingSearch = false;
         st2.currentWord = word;
         st2.usedWords.push(word);
         st2.nextAt = Date.now() + rand(3, 8) * 1000;
@@ -714,17 +808,28 @@
         go(searchUrl(word));
     }
 
-    function pauseRun(reason) {
+    function pauseRun(reason, status = 'script_paused') {
         const st = loadState();
+        if ((st.running || st.phase === 'activity') && !isOwnerTab()) return;
         st.paused = true;
         st.status = reason || '已暂停';
         saveState(st);
+        if (status) {
+            reportRun('finish', { status, reason: st.status }, st);
+            if (status === 'interrupted' && ownsPanelRun(st)) clearPanelRun(st.panelRun);
+        }
+        releaseLock();
         log('暂停：' + (reason || '手动'));
         render();
     }
 
     async function resumeRun() {
-        if (!await checkStart() || !acquireLock()) return;
+        if (claiming || !acquireLock()) return;
+        const intent = loadState().phase === 'activity' ? 'activity' : cfg.autoActivity ? 'search_activity' : 'search';
+        if (!await prepareRun('resume', intent)) {
+            releaseLock();
+            return;
+        }
         const st = loadState();
         st.paused = false;
         st.running = true;
@@ -737,33 +842,39 @@
         if (st.phase === 'activity') {
             st.running = false;
             saveState(st);
-            releaseLock();
             if (isRewards()) await onRewardsPage();
-            else openRewards();
+            else go(REWARDS_URL);
         } else await pageCycle();
     }
 
     async function startActivities() {
         const st = loadState();
-        if (st.running || st.phase === 'activity' || !await checkStart()) return;
+        if (st.running || st.phase === 'activity' || claiming || !acquireLock()) return;
+        if (!await prepareRun('manual', 'activity')) {
+            releaseLock();
+            return;
+        }
         const current = loadState();
-        if (current.running || current.phase === 'activity') return;
         current.phase = 'activity';
         current.paused = false;
         saveState(current);
-        openRewards();
+        if (isRewards()) await onRewardsPage();
+        else go(REWARDS_URL);
     }
 
     function stopRun() {
         const st = loadState();
+        if ((st.running || st.phase === 'activity') && !isOwnerTab()) return;
         st.running = false;
         st.paused = false;
+        st.phase = 'idle';
         st.nextAt = 0;
         st.status = '已停止';
         saveState(st);
+        reportRun('finish', { status: 'stopped', reason: '用户在 Rewards 助手中停止任务' }, st);
+        if (ownsPanelRun(st)) clearPanelRun(st.panelRun);
         releaseLock();
         log('已停止');
-        panelRequest('finish', { status: 'stopped', reason: '用户在 Rewards 助手中停止任务' });
         render();
     }
 
@@ -775,19 +886,17 @@
         st.nextAt = 0;
         st.status = `搜索任务完成（${st.count}/${cfg.target}）`;
         saveState(st);
-        releaseLock();
         log(`今日搜索完成，共 ${st.count} 次`);
-        panelRequest('finish', {
-            status: 'success',
-            points: st.pointsNow != null && st.pointsBase != null ? st.pointsNow - st.pointsBase : null,
-            reason: st.status,
-        });
         render();
         if (cfg.notify) notify('Rewards 搜索完成', `今日已完成 ${st.count} 次搜索`);
         if (cfg.autoActivity) {
-            await sleep(1500);
-            openRewards();
+            await reportRun('heartbeat', {}, st);
+            if (loadState().phase === 'activity' && !loadState().paused && isOwnerTab()) go(REWARDS_URL);
+            return;
         }
+        reportRun('finish', { status: 'success', reason: st.status }, st);
+        if (ownsPanelRun(st)) clearPanelRun(st.panelRun);
+        releaseLock();
     }
 
     function openRewards() {
@@ -874,7 +983,8 @@
         log(`发现 ${todo.length} 个待做活动，本次打开 ${list.length} 个`);
 
         for (let i = 0; i < list.length; i++) {
-            if (loadState().paused || !isOwnerTab()) return i;
+            const current = loadState();
+            if (current.paused || current.phase !== 'activity' || !isOwnerTab()) return i;
             const reason = detectRisk();
             if (reason) { await holdRun(reason); return i; }
             const item = list[i];
@@ -1154,7 +1264,9 @@
             w.onmessage = cb;
             w.postMessage('start');
             setInterval(() => {
-                if (loadState().running && isOwnerTab()) store.set('lock', { id: tabId(), ts: Date.now() });
+                const st = loadState();
+                if (!st.paused && (st.running || st.phase === 'activity') && isOwnerTab()
+                    && (!st.panelRun || ownsPanelRun(st))) store.set('lock', { id: tabId(), ts: Date.now() });
             }, 30000);
         } catch (e) {
             setInterval(cb, 1000);
@@ -1180,6 +1292,9 @@
     }
 
     function clearToday() {
+        const st = loadState();
+        if ((st.running || st.phase === 'activity') && !isOwnerTab()) return;
+        if (ownsPanelRun(st)) reportRun('finish', { status: 'stopped', reason: '用户清除了今日状态' }, st);
         store.del('state');
         store.del('lock');
         log('已清除今日状态');
@@ -1211,21 +1326,24 @@
      * ============================================================ */
     async function onRewardsPage() {
         const st = loadState();
-        if (st.paused || !isOwnerTab()) return;
+        if (st.paused || !isOwnerTab() || (st.panelRun && !ownsPanelRun(st))) return;
         if (st.phase === 'activity') {
-            if (!await checkStart() || !acquireLock()) return;
+            if (!acquireLock()) return;
+            if (!await checkStart()) {
+                if (!loadState().paused) pauseRun('暂时无法确认微软登录状态，已暂停', 'interrupted');
+                return;
+            }
             const n = await doActivities();
             const st2 = loadState();
             releaseLock();
-            if (st2.paused) return;
+            if (st2.paused || st2.phase !== 'activity') return;
             st2.phase = 'done';
             st2.status = n ? `已打开 ${n} 个活动` : '每日活动已处理';
             saveState(st2);
-            panelRequest('finish', {
-                status: 'success',
-                points: st2.pointsNow != null && st2.pointsBase != null ? st2.pointsNow - st2.pointsBase : null,
-                reason: st2.status,
-            });
+            updatePoints(false);
+            const done = loadState();
+            reportRun('finish', { status: 'success', reason: done.status }, done);
+            if (ownsPanelRun(done)) clearPanelRun(done.panelRun);
             render();
             if (cfg.notify) notify('Rewards 每日任务', n ? `活动已打开 ${n} 个` : '今日活动已完成');
         } else if (!st.running) {
@@ -1246,27 +1364,35 @@
 
         injectPanel();
         render();
-        const panelProgress = () => {
-            const current = loadState();
-            const points = current.pointsNow != null && current.pointsBase != null ? current.pointsNow - current.pointsBase : null;
-            return { count: current.count, target: cfg.target, phase: current.phase, status: current.status, points };
-        };
-        panelRequest('heartbeat', { version: SCRIPT_VERSION, page: location.hostname, progress: panelProgress() });
-        if (PANEL_BRIDGE) setInterval(() => panelRequest('heartbeat', {
-            version: SCRIPT_VERSION, page: location.hostname, progress: panelProgress(),
-        }), 60000);
+        if (PANEL_BRIDGE) {
+            connectionHeartbeat();
+            setInterval(connectionHeartbeat, 60000);
+        }
 
         const st = loadState();
-        if (st.running) heartbeatStart();   // 续上多标签锁
+        if (st.running && !st.paused && (!st.panelRun || ownsPanelRun(st))) heartbeatStart();
 
         startTicker(() => render());
         registerMenu();
 
+        const viewOnly = location.hash === '#rp-view';
+        if (viewOnly) {
+            history.replaceState(history.state, '', location.pathname + location.search);
+            return;
+        }
         const ticket = location.hash.match(/^#rp-start=([A-Za-z0-9_-]{24})$/)?.[1] || null;
         if (ticket) history.replaceState(history.state, '', location.pathname + location.search);
+        if (PANEL_BRIDGE && (st.running || st.phase === 'activity') && !st.paused && isOwnerTab()
+            && (!st.panelRun || ownsPanelRun(st))) {
+            const remote = await panelRequest('status');
+            if (!st.panelLease || !remote?.active || remote.simulation || remote.hold) {
+                pauseRun('当前设置或任务状态已改变，已暂停', 'interrupted');
+                return;
+            }
+        }
         if ((isBingHome() || (isRewards() && location.pathname === '/dashboard')) && PANEL_BRIDGE) {
             const remote = await panelRequest('status');
-            if (remote?.active && (ticket ? remote.scheduled : remote.openPage)) await startRun(true, ticket);
+            if (remote?.active && (ticket || remote.openPage)) await startRun(true, ticket);
         }
 
         if (isRewards()) { await onRewardsPage(); return; }

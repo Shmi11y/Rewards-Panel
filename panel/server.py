@@ -586,13 +586,129 @@ def system_browsers() -> dict:
     return {**run_history.windows_browser_paths(), "chromium": str(chromium) if chromium else ""}
 
 
+def selected_browser_channel() -> str:
+    return run_history.configured_browser_channel(DATA_DIR) or run_history.windows_default_browser_channel()
+
+
+def script_simulation_report(settings: dict, trigger: str, intent: str, schedule: dict | None = None) -> dict:
+    schedule = sched_mod.status() if schedule is None else schedule
+    if not settings["scheduled"]:
+        schedule_text = "油猴定时启动未开启"
+    elif schedule["mode"] == "manual":
+        schedule_text = "当前计划为手动，没有定时触发"
+    elif schedule["paused"]:
+        schedule_text = "定时已暂停" + ("，恢复时间 " + schedule["pauseUntil"] if schedule["pauseUntil"] else "")
+    elif schedule["mode"] == "boot":
+        schedule_text = f"Windows 登录后 {schedule['bootDelay']} 秒"
+    else:
+        schedule_text = ("工作日 " if schedule["weekdaysOnly"] else "每天 ") + "、".join(schedule["times"])
+        schedule_text += (f"，错过后在 {schedule['catchUpMinutes']} 分钟内补最近一次"
+                          if schedule["catchUpMode"] == "latest" else "，错过后跳过")
+    pages = [browser_script.BING_HOME + "search"] if intent != "activity" else []
+    if intent != "search":
+        pages.append(REWARDS_DASHBOARD)
+    return {"trigger": trigger, "pages": pages, "openPage": settings["openPage"], "schedule": schedule_text,
+            "nextRun": schedule["nextRun"] if settings["scheduled"] else None}
+
+
+def handle_script_event(body: dict) -> dict:
+    action = body.get("action")
+    active = run_history.participation(DATA_DIR) == "browser"
+    result = {"ok": True, "active": active}
+    if not active:
+        return result
+    channel = body.get("browser")
+    channel = channel if channel in browser_script.BROWSERS else ""
+    settings = browser_script.state(DATA_DIR, channel)
+    if action == "status":
+        return {**result, **settings}
+
+    version, page = body.get("version"), body.get("page")
+    run_id = body.get("runId")
+    lease = body.get("lease")
+    valid_lease = isinstance(lease, str) and re.fullmatch(r"[A-Za-z0-9_-]{24}", lease)
+    progress = browser_script.clean_progress(body.get("progress"))
+    if action == "heartbeat":
+        if not isinstance(version, str) or not isinstance(page, str):
+            return {"ok": False}
+        browser_script.heartbeat(DATA_DIR, version, page, channel, body.get("manager", ""))
+        if version == browser_script.SCRIPT_VERSION and valid_run_id(run_id) and valid_lease:
+            result["updated"] = run_history.update_browser_run(
+                DATA_DIR, run_id, "script_running", progress, browser=channel, lease=lease)
+        return result
+    if version != browser_script.SCRIPT_VERSION:
+        return {**result, "msg": "请重新安装当前版本的 Rewards 助手"}
+
+    if action == "claim":
+        ticket = body.get("ticket")
+        trigger = body.get("trigger")
+        intent = body.get("intent")
+        if (ticket is not None and (not isinstance(ticket, str) or not re.fullmatch(r"[A-Za-z0-9_-]{24}", ticket))
+                or trigger not in ("manual", "page", "resume")
+                or intent not in ("search", "search_activity", "activity")
+                or (run_id is not None and (trigger != "resume" or not valid_run_id(run_id)))
+                or (ticket is not None and trigger != "page")):
+            return {"ok": False}
+        if settings["hold"] or (trigger == "page" and not ticket and not settings["openPage"]):
+            return result
+        scheduled_run = run_history.pending_browser_schedule(DATA_DIR, ticket) if ticket else None
+        if scheduled_run and sched_mod.load()["paused"]:
+            return result
+        simulation = None
+        if settings["simulation"]:
+            simulation = script_simulation_report(
+                settings, "schedule" if scheduled_run else trigger, intent, sched_mod.status())
+        claimed = run_history.claim_browser_run(
+            DATA_DIR, browser=channel, trigger=trigger, ticket=ticket, resume_id=run_id,
+            progress=progress, simulation=simulation, settings=settings)
+        if claimed is None:
+            return {**result, "started": False}
+        claimed_id, new_lease = claimed
+        return {**result, "started": True, "runId": claimed_id, "lease": new_lease, "simulation": simulation}
+
+    if not valid_run_id(run_id) or not valid_lease:
+        return {"ok": False}
+    if action == "hold":
+        reason = body.get("reason")
+        if not isinstance(reason, str) or reason not in browser_script.HOLD_REASONS:
+            return {"ok": False}
+        updated = run_history.update_browser_run(DATA_DIR, run_id, "script_risk_paused", progress,
+                                                 reason=browser_script.HOLD_REASONS[reason], browser=channel, lease=lease)
+        if updated and browser_script.hold(DATA_DIR, reason):
+            threading.Thread(target=run_history.notify_browser_script_hold,
+                             args=(DATA_DIR, reason, run_id), daemon=True).start()
+        return {**result, "updated": updated}
+    if action == "finish":
+        status = body.get("status")
+        reason = body.get("reason")
+        if status not in ("success", "failed", "stopped", "script_paused", "interrupted"):
+            return {"ok": False}
+        if not isinstance(reason, str) or len(reason) > 200:
+            return {"ok": False}
+        return {**result, "updated": run_history.update_browser_run(
+            DATA_DIR, run_id, status, progress, reason=reason, browser=channel, lease=lease)}
+    return {"ok": False}
+
+
+def launch_browser_assist() -> dict:
+    if not WINDOWS or run_history.participation(DATA_DIR) != "browser":
+        return {"ok": False, "msg": "请先切换到 Windows 的油猴脚本模式"}
+    configured = run_history.configured_browser_channel(DATA_DIR)
+    run_id, ticket = run_history.prepare_browser_open(DATA_DIR, selected_browser_channel(), trigger="page")
+    url = REWARDS_DASHBOARD + (f"#rp-start={ticket}" if ticket else "#rp-view")
+    result = open_selected_browser(url, browser=configured)
+    if run_id and not result["ok"]:
+        run_history.update_browser_run(DATA_DIR, run_id, "failed", {}, reason=result["msg"])
+    return {**result, "runId": run_id}
+
+
 def browser_preferences() -> dict:
     browsers = system_browsers()
     channel = run_history.configured_browser_channel(DATA_DIR)
     return {"ok": True, "browser": channel or "default", "defaultChannel": run_history.windows_default_browser_channel(),
             "available": {"default": True, **{name: bool(value) for name, value in browsers.items()}},
             "scriptUrl": f"http://127.0.0.1:{PORT}{SCRIPT_INSTALL_PATH}" if USER_SCRIPT.is_file() else "",
-            "scriptAutomation": browser_script.state(DATA_DIR)}
+            "scriptAutomation": browser_script.state(DATA_DIR, selected_browser_channel())}
 
 
 def open_tampermonkey_store() -> dict:
@@ -965,24 +1081,28 @@ def _latest_logged_balance() -> int | None:
 def build_status() -> dict:
     state = run_state()
     schedule = sched_mod.status()
-    script_automation = browser_script.state(DATA_DIR) if WINDOWS and schedule["participation"] == "browser" else None
-    if script_automation and script_automation.get("unanswered") and script_automation.get("activeRun"):
-        run_history.update_browser_assist(DATA_DIR, "failed", reason="未收到 Rewards 助手响应，请重新打开 Rewards。")
-        script_automation = browser_script.state(DATA_DIR)
+    script_automation = browser_script.state(DATA_DIR, selected_browser_channel()) if WINDOWS and schedule["participation"] == "browser" else None
     try:
-        latest = run_history.read(DATA_DIR, latest=True)
         history = run_history.read(DATA_DIR)
+        latest = history[0] if history else next(iter(run_history.read(DATA_DIR, latest=True)), None)
     except sqlite3.Error:
-        latest = history = []
+        latest, history = None, []
     active_run = next((run for run in history if run["status"] == "running"), None)
     accounts = acct.summary()
     failures = {}
     for run in history:
         for row in run["accounts"]:
-            if row["status"] in {"failed", "needs_login"}:
-                failures.setdefault(row["email"].casefold(), run["finishedAt"])
+            if row["status"] in {"failed", "needs_login", "restricted", "interrupted"}:
+                failures.setdefault(row["email"].casefold(), (run, row))
     for row in accounts["items"]:
-        row["lastFailure"] = failures.get(row["email"].casefold())
+        failure = failures.get(row["email"].casefold())
+        row["lastFailure"] = failure[0]["finishedAt"] if failure else None
+        if failure:
+            run, result = failure
+            row["lastFailureRun"] = run["id"]
+            row["lastFailureStatus"] = result["status"]
+            row["lastFailureReason"] = (account_holds.REASONS.get(result.get("restriction")) or
+                                        result.get("phase") or run["reason"] or "")
     with _balance_lock:
         synced = dict(_balance_jobs.get(accounts.get("active"), {}))
     try:
@@ -1001,10 +1121,12 @@ def build_status() -> dict:
         "accounts": accounts,
         "schedule": schedule,
         "scriptAutomation": script_automation,
+        "scriptRunRevision": [[run["id"], run["status"], run["script"]["lastSeen"]]
+                              for run in history if run["script"]],
         "riskAcknowledged": risk_acknowledged(),
         "ui": dict(_ui_state),
         "cacheBytes": cache_size(),
-        "latestRun": active_run or (latest[0] if latest else None),
+        "latestRun": active_run or latest,
         "progress": run_history.progress(DATA_DIR, active_run, history) if active_run else None,
         "balanceSync": synced,
         "noticeCount": notices["unread"],
@@ -1212,7 +1334,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/diagnostics":
             report = diagnostics.make_report(ROOT, DATA_DIR, portable_version(), _app_version())
-            self._send(200, json.dumps({"report": report}, ensure_ascii=False).encode("utf-8"),
+            self._send(200, json.dumps({"report": report, "fields": diagnostics.REPORT_FIELDS}, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
         if self.path in ("/api/update/check", "/api/update/status", "/api/settings/backup"):
@@ -1362,69 +1484,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             reply(400, {"ok": False})
             return
-        action = body.get("action")
-        active = run_history.participation(DATA_DIR) == "browser"
-        result = {"ok": True, "active": active}
-        if action == "heartbeat" and active:
-            version = body.get("version", "")
-            page = body.get("page", "")
-            progress = body.get("progress")
-            if not isinstance(version, str) or not isinstance(page, str):
-                reply(400, {"ok": False})
-                return
-            result.update(browser_script.heartbeat(DATA_DIR, version, page, progress))
-            if isinstance(progress, dict) and browser_script.active_run(DATA_DIR):
-                count = progress.get("count")
-                target = progress.get("target")
-                phase = progress.get("phase") or ""
-                status = progress.get("status") or ""
-                points = progress.get("points")
-                detail = f"助手进度：{count}/{target} · {phase} · {status}" if type(count) is int and type(target) is int else f"助手状态：{status}"
-                if type(points) is int:
-                    detail += f" · 积分 {points:+d}"
-                run_history.update_browser_assist(DATA_DIR, "assisted", points if type(points) is int else None, detail)
-        elif action == "status":
-            if active:
-                browser_script.heartbeat(DATA_DIR, body.get("version", ""), body.get("page", ""))
-                result.update(browser_script.state(DATA_DIR))
-        elif action == "finish" and active:
-            status = body.get("status")
-            points = body.get("points")
-            reason = body.get("reason")
-            if status not in {"success", "failed", "needs_login", "restricted", "stopped"}:
-                reply(400, {"ok": False})
-                return
-            if points is not None and type(points) is not int:
-                reply(400, {"ok": False})
-                return
-            if reason is not None and not isinstance(reason, str):
-                reply(400, {"ok": False})
-                return
-            result["updated"] = run_history.update_browser_assist(DATA_DIR, status, points, reason)
-        elif action == "claim" and active:
-            ticket = body.get("ticket")
-            if ticket is not None and (not isinstance(ticket, str) or not re.fullmatch(r"[A-Za-z0-9_-]{24}", ticket)):
-                reply(400, {"ok": False})
-                return
-            paused = ticket is not None and sched_mod.load()["paused"]
-            result["started"] = not paused and browser_script.claim(DATA_DIR, ticket)
-            if result["started"]:
-                run_history.update_browser_assist(DATA_DIR, "running", reason="Rewards 助手已接手")
-                result.update(browser_script.state(DATA_DIR))
-        elif action == "hold" and active:
-            reason = body.get("reason")
-            if not isinstance(reason, str) or reason not in browser_script.HOLD_REASONS:
-                reply(400, {"ok": False})
-                return
-            if browser_script.hold(DATA_DIR, reason):
-                run_history.update_browser_assist(
-                    DATA_DIR, "needs_login" if reason == "needs_login" else "restricted",
-                    reason=browser_script.HOLD_REASONS[reason])
-                threading.Thread(target=run_history.notify_browser_script_hold, args=(DATA_DIR, reason), daemon=True).start()
-        else:
-            reply(400, {"ok": False})
-            return
-        reply(200, result)
+        if body.get("action") == "heartbeat" and not body.get("browser"):
+            ua, brands = self.headers.get("User-Agent", ""), self.headers.get("Sec-CH-UA", "")
+            if " Edg/" in ua or '"Microsoft Edge"' in brands:
+                body["browser"] = "msedge"
+            elif '"Google Chrome"' in brands:
+                body["browser"] = "chrome"
+        with _lock:
+            result = handle_script_event(body)
+        reply(200 if result["ok"] else 400, result)
 
     def _route_post(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
@@ -1468,7 +1536,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(body, dict) or body.get("confirmed") is not True:
                     result = {"ok": False, "msg": "请先确认微软账号状态"}
                 else:
-                    result = {"ok": True, "scriptAutomation": browser_script.resume(DATA_DIR)}
+                    result = {"ok": True, "scriptAutomation": browser_script.resume(DATA_DIR, selected_browser_channel())}
             elif (not isinstance(body, dict) or type(body.get("openPage")) is not bool
                   or type(body.get("scheduled")) is not bool
                   or type(body.get("simulation", False)) is not bool):
@@ -1476,11 +1544,28 @@ class Handler(BaseHTTPRequestHandler):
             elif (body["openPage"] or body["scheduled"]) and not risk_acknowledged():
                 result = {"ok": False, "msg": "请先确认自动任务的使用风险"}
             elif ((body["openPage"] or body["scheduled"])
-                  and browser_script.version_mismatch(DATA_DIR)):
+                  and browser_script.version_mismatch(DATA_DIR, selected_browser_channel())):
                 result = {"ok": False, "msg": "当前油猴脚本版本不匹配，请先重新安装 Rewards 助手"}
             else:
-                result = {"ok": True, "scriptAutomation": browser_script.configure(
-                    DATA_DIR, body["openPage"], body["scheduled"], body.get("simulation", False))}
+                with _lock:
+                    result = {"ok": True, "scriptAutomation": browser_script.configure(
+                        DATA_DIR, body["openPage"], body["scheduled"], body.get("simulation", False), selected_browser_channel())}
+        elif self.path == "/api/browser-script/open":
+            with _lock:
+                result = launch_browser_assist()
+        elif self.path == "/api/browser-script/simulation":
+            if not WINDOWS or run_history.participation(DATA_DIR) != "browser":
+                result = {"ok": False, "msg": "请先切换到油猴脚本模式"}
+            else:
+                result = {"ok": True, "report": script_simulation_report(
+                    browser_script.state(DATA_DIR), "preview", "search_activity")}
+        elif match := re.fullmatch(r"/api/runs/([^/]+)/reopen", self.path):
+            run = run_record(match[1]) if WINDOWS else None
+            metadata = run["script"] if run else None
+            if not metadata or metadata.get("browser") not in browser_script.BROWSERS:
+                result = {"ok": False, "msg": "这条记录没有已确认的浏览器"}
+            else:
+                result = open_selected_browser(REWARDS_DASHBOARD + "#rp-view", browser=metadata["browser"])
         elif self.path in {"/api/rewards/dashboard", "/api/rewards/redeem"} and not WINDOWS:
             result = {"ok": False, "msg": "请从页面链接打开微软 Rewards"}
         elif self.path in {"/api/rewards/dashboard", "/api/rewards/redeem"}:
@@ -1511,9 +1596,8 @@ class Handler(BaseHTTPRequestHandler):
             only = body.get("only") if isinstance(body, dict) else False
             if only is None or isinstance(only, str):
                 if run_history.participation(DATA_DIR) == "browser":
-                    run_id = run_history.record_browser_assist(DATA_DIR)
-                    result = {"ok": bool(run_id), "runId": run_id,
-                              "msg": "" if run_id else "已有记录正在写入，请稍后再试"}
+                    with _lock:
+                        result = launch_browser_assist()
                 else:
                     result = start_run(only or None)
             else:

@@ -9,6 +9,7 @@ import os
 import signal
 import re
 import shutil
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -42,7 +43,10 @@ CREATE TABLE IF NOT EXISTS runs (
     points INTEGER,
     reason TEXT,
     scheduled_at INTEGER,
-    schedule_kind TEXT
+    schedule_kind TEXT,
+    script TEXT,
+    script_ticket TEXT,
+    script_deadline REAL
 )
 """
 SOURCES = ("manual", "daily", "boot")
@@ -252,6 +256,12 @@ def set_participation(data: Path, mode) -> dict:
     participation(data)
     with closing(_connect(data)) as conn, conn:
         _begin_write(conn)
+        current = conn.execute("SELECT mode FROM participation WHERE id = 1").fetchone()[0]
+        if current == mode:
+            return {"ok": True, "participation": mode}
+        _expire_browser_runs(conn, time.time())
+        if conn.execute("SELECT 1 FROM runs WHERE status = 'script_running'").fetchone():
+            return {"ok": False, "msg": "请先在 Rewards 助手中暂停或停止当前任务"}
         active = conn.execute("SELECT runner_pid FROM runs WHERE status = 'running'").fetchone()
         if active and process_alive(active[0]):
             return {"ok": False, "msg": "请等待当前任务结束，或先停止任务"}
@@ -267,6 +277,9 @@ def _begin_write(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE runs ADD COLUMN scheduled_at INTEGER")
     if "schedule_kind" not in columns:
         conn.execute("ALTER TABLE runs ADD COLUMN schedule_kind TEXT")
+    for name, definition in {"script": "TEXT", "script_ticket": "TEXT", "script_deadline": "REAL"}.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {definition}")
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS runs_scheduled_slot
                     ON runs(scheduled_at) WHERE schedule_kind != 'retry'""")
     if not _has_login_failures_table(conn):
@@ -344,42 +357,152 @@ def scheduled_run_finished(data: Path, slot: int) -> bool:
         ).fetchone() is not None
 
 
-def record_browser_assist(data: Path, *, source: str = "manual") -> int | None:
-    run_id = _claim(data, source, None, "browser_assist")
-    if run_id is None:
-        return None
-    _finish(data, run_id, "assisted", [], None, 0, "已从面板打开 Rewards。活动结果可在微软页面核对。")
-    browser_script.attach_run(data, run_id)
-    record_notice(data, "reminder", "浏览器辅助已打开",
-                  "已从面板打开 Rewards，可在微软页面核对活动结果。",
-                  run_id=run_id, event=f"browser-assist:{run_id}")
-    return run_id
+def _expire_browser_runs(conn: sqlite3.Connection, now: float) -> None:
+    conn.execute("""UPDATE runs SET
+        reason = CASE status WHEN 'script_waiting' THEN '未收到 Rewards 助手响应，请检查脚本版本和权限。'
+                             ELSE '运行时未收到后续响应，浏览器可能已关闭或断开。' END,
+        status = CASE status WHEN 'script_waiting' THEN 'script_unclaimed' ELSE 'interrupted' END,
+        finished_at = script_deadline, script_ticket = NULL, script_deadline = NULL
+        WHERE script_deadline <= ? AND status IN ('script_waiting', 'script_running')""", (now,))
 
 
-def update_browser_assist(data: Path, status: str, points: int | None = None,
-                          reason: str | None = None, accounts: list[dict] | None = None) -> bool:
-    """Update the most recent browser-assist record from the userscript bridge."""
-    run_id = browser_script.active_run(data)
-    if run_id is None:
-        return False
-    allowed = {"running", "assisted", "success", "failed", "needs_login", "restricted", "stopped"}
-    if status not in allowed:
-        return False
-    finished = status not in {"running", "assisted"}
+def prepare_browser_open(data: Path, browser: str, *, trigger: str, run_id: int | None = None) -> tuple[int | None, str]:
+    """Write the record before navigation so even an immediate script claim can find it."""
+    state = browser_script.state(data)
+    now = time.time()
+    waiting = state["scheduled" if trigger == "schedule" else "openPage"] and not state["hold"]
+    if trigger == "schedule" and not waiting:
+        return None, ""
+    status = "script_waiting" if waiting else "assisted"
+    metadata = json.dumps({"browser": browser, "trigger": trigger, "lastSeen": None})
+    ticket = secrets.token_urlsafe(18) if waiting else ""
+    deadline = now + browser_script.TICKET_SECONDS if waiting else None
+    note = "已打开浏览器，等待 Rewards 助手接手" if waiting else "已打开 Rewards，等待用户在网页中操作"
     with closing(_connect(data)) as conn, conn:
         _begin_write(conn)
-        row = conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
-        if row is None or row["status"] in {"success", "failed", "needs_login", "restricted", "stopped"}:
+        _expire_browser_runs(conn, now)
+        conn.execute("""DELETE FROM runs WHERE script IS NOT NULL AND started_at < ?
+                        AND id != (SELECT MAX(id) FROM runs)
+                        AND status NOT IN ('script_waiting', 'script_running')""", (_history_start(),))
+        if waiting and _browser_start_blocked(conn, now, automatic=True, simulation=state["simulation"]):
+            return None, ""
+        if run_id is None:
+            run_id = conn.execute("""INSERT INTO runs(source, started_at, runner_pid, status,
+                schedule_kind, reason, finished_at, script, script_ticket, script_deadline)
+                VALUES ('manual', ?, 0, ?, 'browser_assist', ?, ?, ?, ?, ?)""",
+                (now, status, note, None if waiting else now, metadata, ticket or None, deadline)).lastrowid
+        else:
+            conn.execute("""UPDATE runs SET status = ?, reason = ?, finished_at = ?, script = ?,
+                            script_ticket = ?, script_deadline = ? WHERE id = ?""",
+                         (status, note, None if waiting else now, metadata, ticket or None, deadline, run_id))
+    return run_id, ticket
+
+
+def _browser_start_blocked(conn: sqlite3.Connection, now: float, *, automatic: bool,
+                           simulation: bool, exclude: int | None = None) -> bool:
+    if conn.execute("""SELECT 1 FROM runs WHERE status IN ('script_waiting', 'script_running')
+                       AND id IS NOT ?""", (exclude,)).fetchone():
+        return True
+    if automatic:
+        return any(
+            (meta := json.loads(row[0])).get("automatic") and meta.get("simulated", False) == simulation
+            for row in conn.execute("SELECT script FROM runs WHERE script IS NOT NULL AND MAX(started_at, COALESCE(finished_at, 0)) >= ?",
+                                    (now - browser_script.TICKET_SECONDS,))
+        )
+    return False
+
+
+def pending_browser_schedule(data: Path, ticket: str) -> bool:
+    if not (data / "runs.sqlite3").is_file():
+        return False
+    with closing(_connect(data)) as conn:
+        if not any(row["name"] == "script_ticket" for row in conn.execute("PRAGMA table_info(runs)")):
             return False
-        conn.execute("""UPDATE runs SET status = ?, finished_at = ?, accounts = ?, points = ?,
-                       exit_code = ?, reason = ? WHERE id = ?""",
-                     (status, time.time() if finished else None,
-                      json.dumps(accounts or [], ensure_ascii=False), points, 0 if finished else None,
-                      reason, run_id))
-    if finished:
-        browser_script.clear_run(data, run_id)
-        if status in {"success", "failed", "needs_login", "restricted"}:
-            _notify(data, run_id, "manual", status, accounts or [], points)
+        return conn.execute("""SELECT 1 FROM runs WHERE script_ticket = ? AND status = 'script_waiting'
+                               AND source IN ('daily', 'boot')""", (ticket,)).fetchone() is not None
+
+
+def claim_browser_run(data: Path, *, browser: str, trigger: str, ticket: str | None,
+                      resume_id: int | None, progress: dict, simulation: dict | None,
+                      settings: dict) -> tuple[int, str] | None:
+    now = time.time()
+    with closing(_connect(data)) as conn, conn:
+        _begin_write(conn)
+        _expire_browser_runs(conn, now)
+        pending = None
+        if ticket:
+            pending = conn.execute("SELECT * FROM runs WHERE status = 'script_waiting' AND script_ticket = ?",
+                                   (ticket,)).fetchone()
+            if not pending or not settings["scheduled" if pending["source"] in SOURCES[1:] else "openPage"]:
+                return None
+        elif resume_id is not None:
+            pending = conn.execute("""SELECT * FROM runs WHERE id = ? AND started_at >= ? AND
+                status = 'script_paused' AND script IS NOT NULL""", (resume_id, _history_start())).fetchone()
+            if not pending:
+                return None
+        conn.execute("""DELETE FROM runs WHERE script IS NOT NULL AND started_at < ?
+                        AND id != (SELECT MAX(id) FROM runs)
+                        AND status NOT IN ('script_waiting', 'script_running')""", (_history_start(),))
+        run_id = pending["id"] if pending else None
+        metadata = json.loads(pending["script"]) if pending else {}
+        if metadata.get("browser") and browser and metadata["browser"] != browser:
+            return None
+        origin = metadata.get("trigger", trigger)
+        automatic = bool(ticket) or trigger == "page" or metadata.get("automatic", False)
+        if _browser_start_blocked(conn, now, automatic=automatic and resume_id is None,
+                                  simulation=bool(simulation), exclude=run_id):
+            return None
+        metadata.update(progress, browser=browser or metadata.get("browser", ""), trigger=origin,
+                        automatic=automatic, lastSeen=max(now, metadata.get("lastSeen") or 0))
+        lease = secrets.token_urlsafe(18)
+        metadata["lease"] = lease
+        if simulation is not None:
+            metadata.update(simulated=True, report=simulation, phase="simulation", count=0, points=0)
+        status = "script_simulated" if simulation is not None else "script_running"
+        reason = "模拟完成，已生成流程报告" if simulation is not None else None
+        finished = now if simulation is not None else None
+        deadline = None if simulation is not None else now + browser_script.HEARTBEAT_SECONDS
+        values = (status, finished, reason, json.dumps(metadata, ensure_ascii=False), deadline, metadata.get("points"))
+        if pending and (resume_id is None or simulation is None):
+            conn.execute("""UPDATE runs SET status = ?, finished_at = ?, reason = ?, script = ?,
+                            script_deadline = ?, points = ?, script_ticket = NULL WHERE id = ?""", (*values, run_id))
+        else:
+            run_id = conn.execute("""INSERT INTO runs(source, started_at, runner_pid, schedule_kind,
+                    status, finished_at, reason, script, script_deadline, points)
+                    VALUES ('manual', ?, 0, 'browser_assist', ?, ?, ?, ?, ?, ?)""", (now, *values)).lastrowid
+        return run_id, lease
+
+
+def update_browser_run(data: Path, run_id: int, status: str, progress: dict,
+                       *, reason: str | None = None, browser: str = "", lease: str | None = None) -> bool:
+    now = time.time()
+    with closing(_connect(data)) as conn, conn:
+        _begin_write(conn)
+        _expire_browser_runs(conn, now)
+        row = conn.execute("SELECT status, script, source FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if not row or not row["script"] or row["status"] not in {"assisted", "script_waiting", "script_running", "script_paused"}:
+            return False
+        metadata = json.loads(row["script"])
+        if (lease is not None and metadata.get("lease") != lease
+                or metadata.get("browser") and browser and metadata["browser"] != browser):
+            return False
+        if row["status"] == "assisted" and status != "failed":
+            return False
+        if row["status"] == "script_waiting" and status not in {"failed", "script_risk_paused"}:
+            return False
+        if row["status"] == "script_paused" and status not in {"stopped", "script_risk_paused"}:
+            return False
+        metadata.update(progress)
+        if status != "failed" or row["status"] not in {"assisted", "script_waiting"}:
+            metadata["lastSeen"] = max(now, metadata.get("lastSeen") or 0)
+        live = status == "script_running"
+        conn.execute("""UPDATE runs SET status = ?, finished_at = ?, reason = ?, script = ?, points = ?,
+                        script_deadline = ?, script_ticket = NULL WHERE id = ?""",
+                     (status, None if live else now, reason, json.dumps(metadata, ensure_ascii=False),
+                      metadata.get("points"), now + browser_script.HEARTBEAT_SECONDS if live else None, run_id))
+    if status in {"success", "failed"} and row["status"] not in {"assisted", "script_waiting"}:
+        threading.Thread(target=_notify, args=(data, run_id, row["source"], status, [], metadata.get("points")),
+                         daemon=True).start()
     return True
 
 
@@ -449,6 +572,9 @@ def _view(row: sqlite3.Row) -> dict:
     fields = row.keys()
     accounts = json.loads(row["accounts"])
     points = row["points"]
+    script = json.loads(row["script"]) if "script" in fields and row["script"] else None
+    if script:
+        script.pop("lease", None)
     return {
         "id": row["id"], "source": row["source"], "startedAt": row["started_at"],
         "finishedAt": row["finished_at"], "status": status, "exitCode": row["exit_code"],
@@ -456,6 +582,7 @@ def _view(row: sqlite3.Row) -> dict:
         "reason": row["reason"],
         "scheduledAt": row["scheduled_at"] if "scheduled_at" in fields else None,
         "scheduleKind": row["schedule_kind"] if "schedule_kind" in fields else None,
+        "script": script,
     }
 
 
@@ -469,6 +596,14 @@ def read(data: Path, *, latest: bool = False, run_id: int | None = None) -> list
     with closing(_connect(data)) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'runs'").fetchone():
             return []
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
+        now = time.time()
+        if "script_deadline" in columns and conn.execute(
+            "SELECT 1 FROM runs WHERE script_deadline <= ? AND status IN ('script_waiting','script_running')", (now,)
+        ).fetchone():
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                _expire_browser_runs(conn, now)
         if run_id is not None:
             rows = conn.execute("SELECT * FROM runs WHERE id = ? AND started_at >= ?", (run_id, _history_start()))
         elif latest:
@@ -835,33 +970,37 @@ def schedule_pause_state(settings: dict, now: float) -> tuple[bool, float | None
     return True, None
 
 
-def notify_browser_script_hold(data: Path, reason: str) -> None:
+def notify_browser_script_hold(data: Path, reason: str, run_id: int | None = None) -> None:
     category = "login" if reason == "needs_login" else "restriction"
-    _send_notice(data, None, category, "Rewards 助手已暂停",
+    _send_notice(data, run_id, category, "Rewards 助手已暂停",
                  browser_script.HOLD_REASONS[reason] + "。请在微软官网确认后恢复。", f"browser-hold:{time.time_ns()}")
 
 
 def _run_browser_schedule(data: Path, run_id: int) -> None:
-    ticket, reason = browser_script.reserve(data)
-    if not ticket:
-        _finish(data, run_id, "skipped", [], None, 0, reason)
-        return
+    state = browser_script.state(data)
     channel = configured_browser_channel(data) or windows_default_browser_channel()
     executable = windows_browser_paths().get(channel)
-    if not executable:
+    if not state["scheduled"]:
+        reason = "油猴定时启动已关闭"
+    elif state["hold"]:
+        reason = state["hold"] + "，油猴脚本已暂停"
+    elif not executable:
         reason = "油猴定时需要在「参与模式」选择已安装 Tampermonkey 的 Edge 或 Chrome"
     elif not browser_script.panel_online(data, int(os.environ.get("REWARDS_PORT", "8765"))):
         reason = "桌面面板未运行，请保持打开或最小化到托盘"
     else:
-        try:
-            subprocess.Popen([executable, f"{browser_script.BING_HOME}#rp-start={ticket}"], creationflags=NO_WINDOW)
-        except OSError:
-            reason = "无法打开所选浏览器"
-        else:
-            _finish(data, run_id, "assisted", [], None, 0, "已打开浏览器，等待 Rewards 助手接手")
-            browser_script.attach_run(data, run_id)
+        recorded, ticket = prepare_browser_open(data, channel, trigger="schedule", run_id=run_id)
+        if recorded and ticket:
+            try:
+                subprocess.Popen([executable, f"{browser_script.BING_HOME}#rp-start={ticket}"], creationflags=NO_WINDOW)
+            except OSError:
+                reason = "无法打开所选浏览器"
+                update_browser_run(data, run_id, "failed", {}, reason=reason)
+            else:
+                return
+            _send_notice(data, run_id, "reminder", "油猴定时未启动", reason, f"browser-schedule:{run_id}")
             return
-    browser_script.cancel(data, ticket)
+        reason = "启动方式已更改，或已有油猴任务正在等待或运行"
     _finish(data, run_id, "skipped", [], None, 0, reason)
     _send_notice(data, run_id, "reminder", "油猴定时未启动", reason, f"browser-schedule:{run_id}")
 

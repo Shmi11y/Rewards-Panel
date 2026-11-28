@@ -4,13 +4,13 @@ Rewards 面板是基于开源项目 Microsoft-Rewards-Script 的可视化面板�
 
 Windows 版提供[三种参与模式](#三种参与模式)，可以按自己的习惯切换。
 
-## 下载 v0.1.23
+## 下载 v0.1.24
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.23/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.23/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.23/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.24/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.24/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.24/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
@@ -48,7 +48,9 @@ Python 和 Node.js 已随包提供。
 
 打开安装了脚本的浏览器资料中的 Rewards 页面，再在面板点「检查脚本连接」。这里会显示最近响应的脚本版本和页面。
 
-油猴模式还提供「仅模拟流程」，只记录页面启动和脚本进度，不执行搜索，适合首次熟悉流程。
+开启「仅模拟流程」后，运行记录会列出触发方式、定时条件和将访问的页面，模拟期间不执行搜索或每日活动。还可以先点「预览模拟流程」检查配置。
+
+「检查脚本连接」分别显示 Edge 和 Chrome 上次报告的脚本版本和连接状态。升级后请通过安装教程重新导入 Rewards 助手 1.2.0。
 
 ![油猴模式设置展示「检查脚本连接」按钮、已连接状态和已勾选的「仅模拟流程」](docs/mode-userscript.png)
 
@@ -89,11 +91,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.23 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.23.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.24 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.24.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.23 rewards-panel:local
+   docker tag rewards-panel:0.1.24 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -122,7 +124,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 ![总览中的账号健康卡片显示需重新登录、已暂停和最近失败的账号数量](docs/home-overview.png)
 
-在总览可查看余额、积分走势和最近运行。点击「同步余额」查询当前账号积分。「账号健康」汇总需要重新登录、已暂停和最近失败的账号，点击「查看账号」可进入账号页处理。
+在总览可查看余额、积分走势和最近运行。点击「同步余额」查询当前账号积分。「账号健康」汇总需要重新登录、已暂停和最近失败的账号，点击「查看详情」可按账号查看登录状态、暂停原因和最近异常，也能跳到对应的运行记录。账号风险暂停需要手动恢复。
 
 「同步余额」使用选中账号的已保存会话查询微软积分。余额卡片会标明来自任务日志或在线同步及其时间。任务运行时，首页显示各正在运行的账号、阶段和已完成数。有可比的成功历史时也会显示预计剩余时间。
 
@@ -156,6 +158,8 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 点击 Windows「运行失败」或「需要重新登录」通知的正文或「查看运行记录」按钮，可直接展开这次运行。程序留在托盘时会唤回面板。
 
 </details>
+
+油猴运行记录显示搜索进度、当前阶段、积分变化和最后响应时间。记录会标明脚本未接手、运行中断、手动暂停或风险暂停。可以从记录在当次使用的浏览器中打开 Rewards。
 
 ### 账号管理
 
@@ -245,7 +249,9 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 启动或登录遇到问题时，可在这里检查 Node、浏览器内核、配置和登录会话，也可以查看应用目录或清理缓存。
 
-反馈问题前，可以在「关于」预览并保存脱敏诊断报告。报告包含版本、启动日志节选和最近一次运行失败摘要，可手动附到 GitHub Issue。
+「关于」的「设置备份」也列出了账号配置、登录会话和 Docker 数据卷的完整备份及迁移方法。
+
+反馈问题前，可以在「关于」核对脱敏诊断报告的字段清单和正文，再保存并手动附到 GitHub Issue。报告包含程序和引擎版本、已知启动事件和最近一次失败或中断的摘要。
 
 ![诊断报告预览展示脱敏后的版本、启动事件和失败摘要](docs/diagnostics.png)
 
@@ -277,7 +283,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 - **运行记录**：查看近 7 天的任务及各账号的结果，直接打开本次日志、重新登录或单独重试失败账号
 - **浏览器辅助记录**：油猴脚本接手、完成、停止或因验证暂停时，运行记录会更新实际状态和脚本结果摘要
 - **油猴模拟流程**：只记录页面启动和脚本进度，不执行搜索，适合首次熟悉油猴模式
-- **账号健康**：总览集中显示需重新登录、账号暂停和最近失败状态，可直接进入账号页处理
+- **账号健康**：总览可按账号筛选登录异常、风险暂停及最近失败，并打开对应运行记录
 - **Windows 异常提醒**：任务失败或账号需要重新登录时发出通知，点击通知可直达对应运行记录
 - **更新下载与设置备份**：查看更新摘要、下载并校验新版 ZIP，以及导入或导出任务设置、定时计划和界面偏好
 - **脱敏诊断报告**：预览并保存版本、启动日志节选和最近一次失败摘要
