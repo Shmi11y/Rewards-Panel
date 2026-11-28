@@ -46,7 +46,8 @@ def main():
     status = api("/api/status")
     assert status["app"]["platform"] == platform
     assert status["app"]["nodeOk"] and status["app"]["entryOk"]
-    assert status["app"]["browser"] != "未安装"
+    if platform != "windows":
+        assert status["app"]["browser"] != "未安装"
     expected_version = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
     assert api("/api/selftest")["portableVersion"] == expected_version
     if check_persistence:
@@ -61,6 +62,13 @@ def main():
         return
 
     assert status["schedule"]["participation"] == "reminder"
+    if platform == "windows":
+        preferences = api("/api/browser/preferences")
+        assert preferences["ok"] and preferences["browser"] == "default"
+        assert preferences["scriptUrl"].endswith(".user.js")
+        code, _, script = request("/" + preferences["scriptUrl"].rsplit("/", 1)[1])
+        assert code == 200 and b"// @version" in script
+        return
     assert api("/api/config")["items"]["headless"] is True
     assert api("/api/prefs", {"theme": "dark"})["ok"]
     assert api("/api/participation", {"mode": "reminder"})["ok"]

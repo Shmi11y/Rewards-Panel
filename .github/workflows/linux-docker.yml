@@ -1,4 +1,4 @@
-name: Linux and Docker
+name: Build and release packages
 on:
   push:
     branches: ['release/**']
@@ -7,6 +7,7 @@ on:
     paths:
       - '**.py'
       - '**.sh'
+      - 'launcher/**'
       - 'panel/**'
       - 'Dockerfile'
       - 'compose.yaml'
@@ -102,32 +103,29 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Stage the portable Windows package
+      - name: Build and verify the portable Windows package
         shell: pwsh
-        env:
-          GH_REPOSITORY: ${{ github.repository }}
         run: |
-          $headers = @{ 'User-Agent' = 'RewardsPanel release builder' }
-          $latest = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GH_REPOSITORY/releases/latest"
-          $asset = $latest.assets | Where-Object name -eq 'RewardsPanel-windows-x64-lite.zip' | Select-Object -First 1
-          if (-not $asset) { throw 'Latest Release does not contain the Windows base package' }
-          $base = Join-Path $env:RUNNER_TEMP 'RewardsPanel-base.zip'
-          Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $base
-          $stage = Join-Path $env:RUNNER_TEMP 'RewardsPanel-stage'
-          Expand-Archive -LiteralPath $base -DestinationPath $stage -Force
-          $root = Join-Path $stage 'RewardsPanel'
-          Copy-Item README.md, VERSION, run_history.py -Destination $root -Force
-          Copy-Item browser-assistant, panel -Destination $root -Recurse -Force
-          $archive = Join-Path $env:GITHUB_WORKSPACE 'RewardsPanel-windows-x64-lite.zip'
-          Compress-Archive -Path (Join-Path $root '*') -DestinationPath $archive -CompressionLevel Optimal -Force
-          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          ./tools/build-windows.ps1 -OutputPath (Join-Path $env:GITHUB_WORKSPACE 'RewardsPanel-windows-x64-lite.zip')
+      - name: Test the extracted Windows package
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP 'rewards-windows'
+          Expand-Archive -LiteralPath RewardsPanel-windows-x64-lite.zip -DestinationPath $bundle
+          $root = Join-Path $bundle 'RewardsPanel'
+          $python = Join-Path $root 'runtime/python/python.exe'
+          $env:REWARDS_DATA_DIR = Join-Path $bundle 'test-data'
+          $log = Join-Path $bundle 'server.log'
+          $errors = Join-Path $bundle 'server-errors.log'
+          $server = Start-Process -FilePath $python -ArgumentList @('-B', '-X', 'utf8', '-u', 'panel/server.py') -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError $errors
           try {
-            $version = $zip.GetEntry('VERSION').Open()
-            $reader = New-Object IO.StreamReader($version)
-            try { if ($reader.ReadToEnd().Trim() -ne (Get-Content VERSION -Raw).Trim()) { throw 'Windows package VERSION mismatch' } }
-            finally { $reader.Dispose() }
+            & $python -B tools/smoke-panel.py windows (Join-Path $env:REWARDS_DATA_DIR '.api-token')
+            if ($LASTEXITCODE) { throw 'Windows portable panel smoke test failed' }
           }
-          finally { $zip.Dispose() }
+          finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id }
+            Get-Content -Encoding utf8 -LiteralPath $log,$errors
+          }
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
@@ -143,6 +141,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - name: Verify release version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: test "$RELEASE_TAG" = "v$(tr -d '\r\n' < VERSION)"
       - uses: actions/download-artifact@v4
         with:
           name: linux-x64
