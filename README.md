@@ -4,9 +4,15 @@ Rewards 面板是基于开源项目 Microsoft-Rewards-Script 的可视化面板�
 
 Windows 版提供[三种参与模式](#三种参与模式)，可以按自己的习惯切换。
 
-## 下载 Windows x64 轻量便携版
+## 下载 v0.1.23
 
-**[下载 Rewards Panel v0.1.22 轻量便携包（约 76 MiB）](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.22/RewardsPanel-windows-x64-lite.zip)**
+| 平台 | 下载 | 使用说明 |
+|---|---|---|
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.23/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.23/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.23/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+
+### Windows 启动
 
 1. 将 ZIP 完整解压到本机可写入的目录，打开 `RewardsPanel` 文件夹。
 2. 双击带项目图标的 **`Rewards.exe`**。
@@ -40,7 +46,7 @@ Python 和 Node.js 已随包提供。
 
 启用自动启动后请保持桌面面板运行，可最小化到托盘。遇到登录失效、身份验证或计分受限时，助手会暂停并通知。到微软官网确认账号状态后，可在「参与模式」解除暂停。
 
-点击「检查脚本连接」可以确认当前浏览器资料里的脚本版本、最近响应页面和桌面面板连接状态。
+打开安装了脚本的浏览器资料中的 Rewards 页面，再在面板点「检查脚本连接」。这里会显示最近响应的脚本版本和页面。
 
 油猴模式还提供「仅模拟流程」，只记录页面启动和脚本进度，不执行搜索，适合首次熟悉流程。
 
@@ -62,17 +68,17 @@ Python 和 Node.js 已随包提供。
 
 ![油猴脚本安装教程，包含 Chrome 官方商店入口、脚本授权步骤和复制脚本链接](docs/script-install-guide.png)
 
-从 v0.1.19 升级后，请按教程重新导入脚本，在 Tampermonkey 中确认已更新到 1.1.0。
+如果面板提示脚本版本不匹配，请按上述步骤重新导入脚本。
 
 </details>
 
 ## Linux 与 Docker
 
-Linux 和 Docker 版已同步至 v0.1.22，提供总览、账号管理、余额同步、手动任务、每日定时、补跑与暂停、运行记录、面板内通知和设置备份。关于页会显示服务端口、数据目录、容器和 Chromium 状态。每日定时在面板服务运行时生效。油猴脚本模式、托盘、Windows 通知、开机启动项和 EXE 一键更新适用于 Windows 桌面版。
+Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、每日定时、补跑与暂停、运行记录、面板内通知和设置备份。「定时计划」页的「运行环境」会显示服务端口、数据目录、容器和 Chromium 状态。每日定时在面板服务运行时生效。油猴脚本模式、托盘、Windows 通知、开机启动项和 EXE 一键更新适用于 Windows 桌面版。
 
 ### Linux
 
-1. 下载并解压 [Linux x64 v0.1.22](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.22/RewardsPanel-linux-x64.tar.gz)。包内含任务引擎和 Chromium。推荐 Ubuntu 24.04 x64，需安装 Git、Python 3.10+、Node.js 24+ 和 npm。
+1. 解压上方的 Linux 安装包，包内含任务引擎和 Chromium。推荐 Ubuntu 24.04 x64，需安装 Git、Python 3.10+、Node.js 24+ 和 npm。
 2. 在解压目录运行 `bash install-linux.sh --with-deps`，补齐 Chromium 所需的系统库。此步骤需要联网，可能请求 sudo。
 3. 运行 `bash launch-linux.sh`。另开终端，在相同目录执行 `cat data/.api-token`，将令牌填到 `http://127.0.0.1:8765/?k=你的令牌` 末尾后，用浏览器打开。
 4. 在「账号 → 添加账号」完成首次登录。登录窗口在运行面板的 Linux 桌面上弹出，需要可用的 X11 或 XWayland 会话。已有会话后的任务可以无头运行。
@@ -83,11 +89,11 @@ Linux 和 Docker 版已同步至 v0.1.22，提供总览、账号管理、余额�
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.22 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.22.tar.gz) 解出 `compose.yaml`。将 [Docker amd64 v0.1.22 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.22/RewardsPanel-docker-amd64.tar.gz) 放在同一目录，然后执行以下命令。
+1. 从 [v0.1.23 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.23.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.22 rewards-panel:local
+   docker tag rewards-panel:0.1.23 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -266,7 +272,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 - **三种参与模式**：手动模式由用户完成活动，全自动模式由任务引擎执行，油猴脚本模式在 Edge 或 Chrome 的 Rewards 页面运行助手。已有定时计划在切换前会显示新模式的执行方式
 - **总览**：余额、今日新增、动作数、积分曲线、最近动作、今日配额，2.5 秒自动刷新
-- **余额与状态刷新**：余额优先读取最新日志，没有当天记录时回退到最近一次有效余额；顶栏可手动刷新账号状态
+- **余额同步**：在总览的余额卡片点击「同步余额」查询当前账号积分，卡片显示余额来源和更新时间
 - **任务完成提示**：任务完成后显示应用内提示，并通过 Windows 通知报告完成结果和新增积分
 - **运行记录**：查看近 7 天的任务及各账号的结果，直接打开本次日志、重新登录或单独重试失败账号
 - **浏览器辅助记录**：油猴脚本接手、完成、停止或因验证暂停时，运行记录会更新实际状态和脚本结果摘要
@@ -385,7 +391,7 @@ RewardsApp/
 |---|---|
 | 密码存储 | `data/accounts.json` 中 `password` / `totp` / `proxy_pass` 用 DPAPI 加密（`enc:` 前缀），绑定当前 Windows 用户，换机器解不开 |
 | 接口鉴权 | 首次启动生成 `data/.api-token`，无令牌访问 `/api/*` 返回 403；页面用 `?k=` 首次进入后落 cookie |
-| 监听范围 | 只绑定 `127.0.0.1`，不接受外部连接 |
+| 监听范围 | Windows 和 Linux 直接启动时监听本机。Docker 在容器内监听所有接口，默认只映射到宿主机的 `127.0.0.1` |
 | 响应脱敏 | 账号接口用 `hasPassword` 等字段表示凭据是否存在，响应中不包含密码正文 |
 | `.env` | 由 `accounts.json` 生成，供上游脚本读取，因此是明文——只放在本机 `data/` 下 |
 
