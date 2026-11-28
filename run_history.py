@@ -362,10 +362,10 @@ def update_browser_assist(data: Path, status: str, points: int | None = None,
     run_id = browser_script.active_run(data)
     if run_id is None:
         return False
-    allowed = {"running", "success", "failed", "needs_login", "restricted", "stopped"}
+    allowed = {"running", "assisted", "success", "failed", "needs_login", "restricted", "stopped"}
     if status not in allowed:
         return False
-    finished = status != "running"
+    finished = status not in {"running", "assisted"}
     with closing(_connect(data)) as conn, conn:
         _begin_write(conn)
         row = conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()

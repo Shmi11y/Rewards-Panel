@@ -673,7 +673,10 @@ def selftest() -> dict:
 
     return {"ok": all(c["ok"] for c in checks), "checks": checks,
             "version": _app_version(), "portableVersion": portable_version(), "dataDir": str(DATA_DIR),
-            "appDir": str(HOME), "root": str(ROOT)}
+            "appDir": str(HOME), "root": str(ROOT),
+            "runtime": {"platform": "docker" if CONTAINER else "linux" if not WINDOWS else "windows",
+                        "port": PORT, "dataDir": str(DATA_DIR), "browser": browser,
+                        "volume": "rewards-data" if CONTAINER else "本地目录"}}
 
 
 def portable_version() -> str | None:
@@ -1013,6 +1016,8 @@ def build_status() -> dict:
             "platform": "windows" if WINDOWS else "docker" if CONTAINER else "linux",
             "entryOk": ENTRY.exists(),
             "browser": browser_version(),
+            "runtime": {"port": PORT, "dataDir": str(DATA_DIR), "container": CONTAINER,
+                        "browserPath": browser_version()},
         },
     }
 
@@ -1363,10 +1368,21 @@ class Handler(BaseHTTPRequestHandler):
         if action == "heartbeat" and active:
             version = body.get("version", "")
             page = body.get("page", "")
+            progress = body.get("progress")
             if not isinstance(version, str) or not isinstance(page, str):
                 reply(400, {"ok": False})
                 return
-            result.update(browser_script.heartbeat(DATA_DIR, version, page))
+            result.update(browser_script.heartbeat(DATA_DIR, version, page, progress))
+            if isinstance(progress, dict) and browser_script.active_run(DATA_DIR):
+                count = progress.get("count")
+                target = progress.get("target")
+                phase = progress.get("phase") or ""
+                status = progress.get("status") or ""
+                points = progress.get("points")
+                detail = f"助手进度：{count}/{target} · {phase} · {status}" if type(count) is int and type(target) is int else f"助手状态：{status}"
+                if type(points) is int:
+                    detail += f" · 积分 {points:+d}"
+                run_history.update_browser_assist(DATA_DIR, "assisted", points if type(points) is int else None, detail)
         elif action == "status":
             if active:
                 browser_script.heartbeat(DATA_DIR, body.get("version", ""), body.get("page", ""))
@@ -1394,6 +1410,7 @@ class Handler(BaseHTTPRequestHandler):
             result["started"] = not paused and browser_script.claim(DATA_DIR, ticket)
             if result["started"]:
                 run_history.update_browser_assist(DATA_DIR, "running", reason="Rewards 助手已接手")
+                result.update(browser_script.state(DATA_DIR))
         elif action == "hold" and active:
             reason = body.get("reason")
             if not isinstance(reason, str) or reason not in browser_script.HOLD_REASONS:
@@ -1453,7 +1470,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     result = {"ok": True, "scriptAutomation": browser_script.resume(DATA_DIR)}
             elif (not isinstance(body, dict) or type(body.get("openPage")) is not bool
-                  or type(body.get("scheduled")) is not bool):
+                  or type(body.get("scheduled")) is not bool
+                  or type(body.get("simulation", False)) is not bool):
                 result = {"ok": False, "msg": "启动方式无效"}
             elif (body["openPage"] or body["scheduled"]) and not risk_acknowledged():
                 result = {"ok": False, "msg": "请先确认自动任务的使用风险"}
@@ -1461,7 +1479,8 @@ class Handler(BaseHTTPRequestHandler):
                   and browser_script.version_mismatch(DATA_DIR)):
                 result = {"ok": False, "msg": "当前油猴脚本版本不匹配，请先重新安装 Rewards 助手"}
             else:
-                result = {"ok": True, "scriptAutomation": browser_script.configure(DATA_DIR, body["openPage"], body["scheduled"])}
+                result = {"ok": True, "scriptAutomation": browser_script.configure(
+                    DATA_DIR, body["openPage"], body["scheduled"], body.get("simulation", False))}
         elif self.path in {"/api/rewards/dashboard", "/api/rewards/redeem"} and not WINDOWS:
             result = {"ok": False, "msg": "请从页面链接打开微软 Rewards"}
         elif self.path in {"/api/rewards/dashboard", "/api/rewards/redeem"}:

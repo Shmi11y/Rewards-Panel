@@ -38,12 +38,16 @@ def _connect(data: Path) -> sqlite3.Connection:
             last_seen REAL,
             last_page TEXT,
             script_version TEXT
+            ,last_count INTEGER, last_target INTEGER, last_phase TEXT, last_status TEXT, last_points INTEGER,
+            simulation INTEGER NOT NULL DEFAULT 0
         )""")
         if conn.execute("SELECT 1 FROM settings WHERE id = 1").fetchone() is None:
             conn.execute("INSERT OR IGNORE INTO settings (id, token) VALUES (1, ?)", (secrets.token_urlsafe(32),))
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
         for name, definition in {
             "active_run": "INTEGER", "last_seen": "REAL", "last_page": "TEXT", "script_version": "TEXT",
+            "last_count": "INTEGER", "last_target": "INTEGER", "last_phase": "TEXT", "last_status": "TEXT", "last_points": "INTEGER",
+            "simulation": "INTEGER NOT NULL DEFAULT 0",
         }.items():
             if name not in columns:
                 conn.execute(f"ALTER TABLE settings ADD COLUMN {name} {definition}")
@@ -63,6 +67,9 @@ def _public(row: sqlite3.Row) -> dict:
             "connected": connected, "lastSeen": last_seen, "lastPage": row["last_page"] or "",
             "scriptVersion": row["script_version"] or "", "expectedScriptVersion": SCRIPT_VERSION,
             "scriptVersionOk": bool(row["script_version"]) and row["script_version"] == SCRIPT_VERSION,
+            "count": row["last_count"], "target": row["last_target"], "phase": row["last_phase"] or "",
+            "status": row["last_status"] or "", "points": row["last_points"],
+            "simulation": bool(row["simulation"]),
             "activeRun": row["active_run"]}
 
 
@@ -81,21 +88,31 @@ def token(data: Path) -> str:
         return _settings(conn)["token"]
 
 
-def configure(data: Path, open_page: bool, scheduled: bool) -> dict:
+def configure(data: Path, open_page: bool, scheduled: bool, simulation: bool | None = None) -> dict:
+    if simulation is None:
+        simulation = state(data)["simulation"]
     with closing(_connect(data)) as conn, conn:
         conn.execute("""UPDATE settings SET open_page = ?, scheduled = ?,
                      ticket = CASE WHEN ? THEN ticket END,
                      ticket_until = CASE WHEN ? THEN ticket_until END WHERE id = 1""",
                      (open_page, scheduled, scheduled, scheduled))
+        conn.execute("UPDATE settings SET simulation = ? WHERE id = 1", (bool(simulation),))
         return _public(_settings(conn))
 
 
-def heartbeat(data: Path, version: str, page: str) -> dict:
+def heartbeat(data: Path, version: str, page: str, progress: dict | None = None) -> dict:
     version = version.strip()[:32] if isinstance(version, str) else ""
     page = page.strip()[:120] if isinstance(page, str) else ""
+    progress = progress if isinstance(progress, dict) else {}
+    count = progress.get("count") if type(progress.get("count")) is int else None
+    target = progress.get("target") if type(progress.get("target")) is int else None
+    phase = progress.get("phase") if isinstance(progress.get("phase"), str) else ""
+    status = progress.get("status") if isinstance(progress.get("status"), str) else ""
+    points = progress.get("points") if type(progress.get("points")) is int else None
     with closing(_connect(data)) as conn, conn:
-        conn.execute("""UPDATE settings SET last_seen = ?, last_page = ?, script_version = ?
-                        WHERE id = 1""", (time.time(), page, version))
+        conn.execute("""UPDATE settings SET last_seen = ?, last_page = ?, script_version = ?,
+                       last_count = ?, last_target = ?, last_phase = ?, last_status = ?, last_points = ?
+                       WHERE id = 1""", (time.time(), page, version, count, target, phase, status, points))
         return _public(_settings(conn))
 
 

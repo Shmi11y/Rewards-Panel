@@ -2,6 +2,7 @@ name: Linux and Docker
 on:
   push:
     branches: ['release/**']
+    tags: ['v*']
   pull_request:
     paths:
       - '**.py'
@@ -94,3 +95,26 @@ jobs:
           path: RewardsPanel-docker-amd64.tar.gz
           compression-level: 0
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, docker]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-amd64
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            dist/RewardsPanel-linux-x64.tar.gz
+            dist/RewardsPanel-docker-amd64.tar.gz
+          fail_on_unmatched_files: true

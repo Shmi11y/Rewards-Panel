@@ -93,6 +93,10 @@
   @media(max-width:1100px){.hero{grid-template-columns:1fr 1fr}.hero>div{border-top:1px solid var(--line)}}
   .recent-run{width:100%;display:flex;align-items:center;gap:16px;text-align:left;margin-bottom:18px;padding:14px 22px}
   .recent-run .run-meta{flex:1;min-width:0;color:var(--muted);font-size:13px}
+  .home-health{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px 16px;margin-bottom:18px;padding:12px 22px}
+  .home-health>div{display:flex;align-items:center;gap:10px;white-space:nowrap}
+  .home-health .sub{min-width:0}
+  @media(max-width:740px){.home-health{grid-template-columns:1fr}.home-health>div{justify-content:space-between}}
   .home-schedule{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px 16px;margin-bottom:18px;padding:12px 22px}
   .home-schedule [hidden]{display:none}
   .home-schedule-main,.home-schedule-actions,.home-participation{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
@@ -461,6 +465,11 @@
           <div><div class="k">计分动作</div><div class="v" id="sCount">—</div><div class="sub">今日已完成项目</div></div>
           <div><div class="k">登录会话</div><div class="v" id="sSession" style="font-size:18px;margin-top:8px">—</div><div class="sub" id="sSessionSub">—</div></div>
         </div>
+        <div class="card home-health" id="homeHealthCard" aria-label="账号健康状态">
+          <div><strong>账号健康</strong><span class="run-status" id="homeHealthState">读取中…</span></div>
+          <span class="sub" id="homeHealthDetail">检查登录、暂停和最近失败状态</span>
+          <button class="ghost sm" id="homeHealthOpen">查看账号</button>
+        </div>
         <button class="card recent-run" id="recentRunButton" aria-controls="runHistoryList">
           <strong>最近运行</strong>
           <span class="run-meta" id="recentRunMeta">暂无运行记录</span>
@@ -714,8 +723,9 @@
           <div class="inline card-actions" id="scriptAutomationOptions">
             <label class="chk"><input type="checkbox" id="scriptOpenPage" disabled>打开页面时自动开始</label>
             <label class="chk"><input type="checkbox" id="scriptScheduled" disabled>按现有定时计划自动开始</label>
+            <label class="chk"><input type="checkbox" id="scriptSimulation" disabled>仅模拟流程</label>
           </div>
-          <p class="sub card-actions">默认手动。自动启动需要保持面板运行，可最小化到托盘。</p>
+          <p class="sub card-actions">默认手动。模拟流程只记录页面启动和进度，不执行搜索。自动启动需要保持面板运行，可最小化到托盘。</p>
           <p class="sub card-actions" id="scriptAutomationStatus" role="status" hidden></p>
           <p class="sub card-actions" id="scriptConnectionFeedback" role="status" hidden></p>
           <div class="inline card-actions">
@@ -1047,7 +1057,7 @@ let riskAcknowledgedHere=false;
 let participationSwitchPending=false;
 let modeOnboarding=false;
 const MODE_OPTIONS={
-  reminder:{label:'手动模式',description:'在浏览器中自行完成活动，面板负责余额、账号状态和定时提醒。'},
+  reminder:{label:'手动模式（推荐）',description:'在浏览器中自行完成活动，面板负责余额、账号状态和定时提醒。风险最低。'},
   browser:{label:'油猴脚本模式',description:'在本机 Edge 或 Chrome 中使用 Tampermonkey 脚本。自动搜索或点击存在账号风险。'},
   automatic:{label:'全自动模式',description:'由任务引擎执行启用的任务，可按计划运行。自动化可能导致计分受限或账号停用。'}
 };
@@ -1598,10 +1608,19 @@ $('recentRunButton').onclick=()=>openRunHistory();
 
 function renderHome(d){
   const log=d.log, acc=d.accounts;
+  const items=acc?.items||[];
+  const loginNeeded=items.filter(item=>item.enabled&&item.needsLogin).length;
+  const held=items.filter(item=>item.enabled&&item.taskHold).length;
+  const recentFailure=items.filter(item=>item.enabled&&item.lastFailure).length;
+  const healthIssues=loginNeeded+held+recentFailure;
+  $('homeHealthState').textContent=healthIssues?'需要处理':'正常';
+  $('homeHealthState').className='run-status '+(healthIssues?'failed':'success');
+  $('homeHealthDetail').textContent=healthIssues
+    ? [loginNeeded?loginNeeded+' 个账号需重新登录':'',held?held+' 个账号已暂停':'',recentFailure?recentFailure+' 个账号最近失败':''].filter(Boolean).join(' · ')
+    : '启用账号没有待处理的登录、暂停或失败状态';
   renderRecentRun(d.latestRun);
   renderHomeSchedule(d.schedule);
   const sync=d.balanceSync;
-  const items=(acc&&acc.items)||[];
   const cur=items.find(a=>a.active)||items[0];
   const online=cur?.balanceSource==='online';
   $('syncBalance').disabled=sync?.state==='syncing';
@@ -1797,6 +1816,8 @@ function renderEnv(d){
     ['node',d.app.nodeOk?'就绪':'缺失'],['入口',d.app.entryOk?'正常':'缺失'],
     ['账号',d.env.email||'未填'],['密码',d.env.hasPassword?'已存':'未存'],
     ['TOTP',d.env.hasTotp?'已配':'未配']];
+  if(d.app.runtime) rows.splice(3,0,['服务端口',String(d.app.runtime.port)],['数据目录',d.app.runtime.dataDir],
+    ['容器',d.app.runtime.container?'Docker':'本机']);
   $('envBox').innerHTML=rows.map(r=>'<div class="k">'+r[0]+'</div><div class="vv">'+esc(r[1])+'</div>').join('');
 }
 
@@ -2596,9 +2617,10 @@ let scriptAutomationBusy=false;
 function renderScriptAutomation(state){
   if(scriptAutomationBusy) return;
   const incompatible=!!(state?.connected && state.scriptVersion && state.scriptVersionOk===false);
-  $('scriptOpenPage').disabled=$('scriptScheduled').disabled=!state||incompatible;
+  $('scriptOpenPage').disabled=$('scriptScheduled').disabled=$('scriptSimulation').disabled=!state||incompatible;
   $('scriptOpenPage').checked=!!state?.openPage;
   $('scriptScheduled').checked=!!state?.scheduled;
+  $('scriptSimulation').checked=!!state?.simulation;
   $('resumeScriptTasks').hidden=!state?.hold;
   browserFeedback('scriptAutomationStatus',state?.hold ? state.hold+'，脚本已暂停。'
     : incompatible ? `脚本版本 ${state.scriptVersion} 与面板需要的 ${state.expectedScriptVersion} 不匹配，请打开安装教程重新导入。`
@@ -2614,12 +2636,12 @@ function renderScriptAutomation(state){
 
 async function saveScriptAutomation(){
   if(scriptAutomationBusy) return;
-  const openPage=$('scriptOpenPage').checked, scheduled=$('scriptScheduled').checked;
+  const openPage=$('scriptOpenPage').checked, scheduled=$('scriptScheduled').checked, simulation=$('scriptSimulation').checked;
   scriptAutomationBusy=true;
-  $('scriptOpenPage').disabled=$('scriptScheduled').disabled=true;
+  $('scriptOpenPage').disabled=$('scriptScheduled').disabled=$('scriptSimulation').disabled=true;
   try{
     if((openPage||scheduled)&&!await confirmRisk()) return;
-    const result=await post('/api/browser-script/settings',{openPage,scheduled});
+    const result=await post('/api/browser-script/settings',{openPage,scheduled,simulation});
     if(!result.ok) throw new Error(result.msg||'无法保存启动方式');
     STATUS.scriptAutomation=result.scriptAutomation;
     browserFeedback('scriptAutomationFeedback',openPage||scheduled?'已保存自动启动方式。':'已切回手动启动。');
@@ -2660,6 +2682,7 @@ async function checkScriptConnection(){
 }
 
 $('homeParticipation').onclick=()=>nav('participation');
+$('homeHealthOpen').onclick=()=>nav('accounts');
 $('participationScriptGuide').onclick=openScriptGuide;
 $('checkScriptConnection').onclick=checkScriptConnection;
 $('participationDialog').addEventListener('cancel',event=>{
@@ -2717,6 +2740,7 @@ $('copyRewardsScript').onclick=async()=>{
 };
 $('scriptOpenPage').onchange=saveScriptAutomation;
 $('scriptScheduled').onchange=saveScriptAutomation;
+$('scriptSimulation').onchange=saveScriptAutomation;
 $('resumeScriptTasks').onclick=async()=>{
   $('resumeScriptTasks').disabled=true;
   try{

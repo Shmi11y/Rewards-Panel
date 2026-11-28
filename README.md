@@ -6,7 +6,7 @@ Windows 版提供[三种参与模式](#三种参与模式)，可以按自己的�
 
 ## 下载 Windows x64 轻量便携版
 
-**[下载 Rewards Panel v0.1.21 轻量便携包（约 76 MiB）](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.21/RewardsPanel-windows-x64-lite.zip)**
+**[下载 Rewards Panel v0.1.22 轻量便携包（约 76 MiB）](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.22/RewardsPanel-windows-x64-lite.zip)**
 
 1. 将 ZIP 完整解压到本机可写入的目录，打开 `RewardsPanel` 文件夹。
 2. 双击带项目图标的 **`Rewards.exe`**。
@@ -18,7 +18,7 @@ Python 和 Node.js 已随包提供。
 
 ## 三种参与模式
 
-在侧边栏的「参与模式」选择或切换。Windows 版打开 Rewards 时默认跟随系统，也可指定 Edge、Chrome 或按需下载备用 Chromium。
+在侧边栏的「参与模式」选择或切换。手动模式为推荐起点，Windows 版打开 Rewards 时默认跟随系统，也可指定 Edge、Chrome 或按需下载备用 Chromium。
 
 以下截图使用演示账号和模拟数据。
 
@@ -41,6 +41,8 @@ Python 和 Node.js 已随包提供。
 启用自动启动后请保持桌面面板运行，可最小化到托盘。遇到登录失效、身份验证或计分受限时，助手会暂停并通知。到微软官网确认账号状态后，可在「参与模式」解除暂停。
 
 点击「检查脚本连接」可以确认当前浏览器资料里的脚本版本、最近响应页面和桌面面板连接状态。
+
+油猴模式还提供「仅模拟流程」，只记录页面启动和脚本进度，不执行搜索，适合首次熟悉流程。
 
 ![油猴脚本模式的设置界面，显示浏览器选择、安装教程和两个自动启动开关](docs/mode-userscript.png)
 
@@ -66,11 +68,11 @@ Python 和 Node.js 已随包提供。
 
 ## Linux 与 Docker
 
-Linux 和 Docker 版已同步至 v0.1.21，提供总览、账号管理、余额同步、手动任务、每日定时、补跑与暂停、运行记录、面板内通知和设置备份。每日定时在面板服务运行时生效。油猴脚本模式、托盘、Windows 通知、开机启动项和 EXE 一键更新适用于 Windows 桌面版。
+Linux 和 Docker 版已同步至 v0.1.22，提供总览、账号管理、余额同步、手动任务、每日定时、补跑与暂停、运行记录、面板内通知和设置备份。关于页会显示服务端口、数据目录、容器和 Chromium 状态。每日定时在面板服务运行时生效。油猴脚本模式、托盘、Windows 通知、开机启动项和 EXE 一键更新适用于 Windows 桌面版。
 
 ### Linux
 
-1. 下载并解压 [Linux x64 v0.1.21](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.21/RewardsPanel-linux-x64.tar.gz)。包内含任务引擎和 Chromium。推荐 Ubuntu 24.04 x64，需安装 Git、Python 3.10+、Node.js 24+ 和 npm。
+1. 下载并解压 [Linux x64 v0.1.22](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.22/RewardsPanel-linux-x64.tar.gz)。包内含任务引擎和 Chromium。推荐 Ubuntu 24.04 x64，需安装 Git、Python 3.10+、Node.js 24+ 和 npm。
 2. 在解压目录运行 `bash install-linux.sh --with-deps`，补齐 Chromium 所需的系统库。此步骤需要联网，可能请求 sudo。
 3. 运行 `bash launch-linux.sh`。另开终端，在相同目录执行 `cat data/.api-token`，将令牌填到 `http://127.0.0.1:8765/?k=你的令牌` 末尾后，用浏览器打开。
 4. 在「账号 → 添加账号」完成首次登录。登录窗口在运行面板的 Linux 桌面上弹出，需要可用的 X11 或 XWayland 会话。已有会话后的任务可以无头运行。
@@ -81,11 +83,11 @@ Linux 和 Docker 版已同步至 v0.1.21，提供总览、账号管理、余额�
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.21 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.21.tar.gz) 解出 `compose.yaml`。将 [Docker amd64 v0.1.21 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.21/RewardsPanel-docker-amd64.tar.gz) 放在同一目录，然后执行以下命令。
+1. 从 [v0.1.22 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.22.tar.gz) 解出 `compose.yaml`。将 [Docker amd64 v0.1.22 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.22/RewardsPanel-docker-amd64.tar.gz) 放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.21 rewards-panel:local
+   docker tag rewards-panel:0.1.22 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -268,6 +270,8 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 - **任务完成提示**：任务完成后显示应用内提示，并通过 Windows 通知报告完成结果和新增积分
 - **运行记录**：查看近 7 天的任务及各账号的结果，直接打开本次日志、重新登录或单独重试失败账号
 - **浏览器辅助记录**：油猴脚本接手、完成、停止或因验证暂停时，运行记录会更新实际状态和脚本结果摘要
+- **油猴模拟流程**：只记录页面启动和脚本进度，不执行搜索，适合首次熟悉油猴模式
+- **账号健康**：总览集中显示需重新登录、账号暂停和最近失败状态，可直接进入账号页处理
 - **Windows 异常提醒**：任务失败或账号需要重新登录时发出通知，点击通知可直达对应运行记录
 - **更新下载与设置备份**：查看更新摘要、下载并校验新版 ZIP，以及导入或导出任务设置、定时计划和界面偏好
 - **脱敏诊断报告**：预览并保存版本、启动日志节选和最近一次失败摘要

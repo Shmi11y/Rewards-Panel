@@ -671,8 +671,21 @@
         if (!await checkStart()) return;
         const st = loadState();
         if ((st.running && !recovering) || st.phase === 'activity' || !acquireLock()) return;
+        const remote = await panelRequest('status');
         if (automatic && !(await panelRequest('claim', { ticket }))?.started) {
             releaseLock();
+            return;
+        }
+        if (remote?.simulation) {
+            st.running = false;
+            st.paused = false;
+            st.phase = 'done';
+            st.nextAt = 0;
+            st.status = '模拟完成：未执行搜索';
+            saveState(st);
+            releaseLock();
+            panelRequest('finish', { status: 'success', points: 0, reason: st.status });
+            render();
             return;
         }
         st.running = true;
@@ -1233,9 +1246,14 @@
 
         injectPanel();
         render();
-        panelRequest('heartbeat', { version: SCRIPT_VERSION, page: location.hostname });
+        const panelProgress = () => {
+            const current = loadState();
+            const points = current.pointsNow != null && current.pointsBase != null ? current.pointsNow - current.pointsBase : null;
+            return { count: current.count, target: cfg.target, phase: current.phase, status: current.status, points };
+        };
+        panelRequest('heartbeat', { version: SCRIPT_VERSION, page: location.hostname, progress: panelProgress() });
         if (PANEL_BRIDGE) setInterval(() => panelRequest('heartbeat', {
-            version: SCRIPT_VERSION, page: location.hostname,
+            version: SCRIPT_VERSION, page: location.hostname, progress: panelProgress(),
         }), 60000);
 
         const st = loadState();
