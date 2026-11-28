@@ -12,6 +12,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 BRIDGE_PATH = "/api/browser-script/bridge"
 BING_HOME = "https://www.bing.com/"
 TICKET_SECONDS = 120
+SCRIPT_VERSION = "1.1.0"
 HOLD_REASONS = {
     "needs_login": "微软登录已失效或尚未登录",
     "verification_required": "微软要求完成验证",
@@ -60,12 +61,19 @@ def _public(row: sqlite3.Row) -> dict:
             "hold": HOLD_REASONS.get(row["held"], ""),
             "unanswered": bool(row["ticket"] and row["ticket_until"] <= time.time()),
             "connected": connected, "lastSeen": last_seen, "lastPage": row["last_page"] or "",
-            "scriptVersion": row["script_version"] or "", "activeRun": row["active_run"]}
+            "scriptVersion": row["script_version"] or "", "expectedScriptVersion": SCRIPT_VERSION,
+            "scriptVersionOk": bool(row["script_version"]) and row["script_version"] == SCRIPT_VERSION,
+            "activeRun": row["active_run"]}
 
 
 def state(data: Path) -> dict:
     with closing(_connect(data)) as conn:
         return _public(_settings(conn))
+
+
+def version_mismatch(data: Path) -> bool:
+    current = state(data)
+    return bool(current["connected"] and current["scriptVersion"] and not current["scriptVersionOk"])
 
 
 def token(data: Path) -> str:

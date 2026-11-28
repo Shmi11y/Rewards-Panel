@@ -962,6 +962,10 @@ def _latest_logged_balance() -> int | None:
 def build_status() -> dict:
     state = run_state()
     schedule = sched_mod.status()
+    script_automation = browser_script.state(DATA_DIR) if WINDOWS and schedule["participation"] == "browser" else None
+    if script_automation and script_automation.get("unanswered") and script_automation.get("activeRun"):
+        run_history.update_browser_assist(DATA_DIR, "failed", reason="未收到 Rewards 助手响应，请重新打开 Rewards。")
+        script_automation = browser_script.state(DATA_DIR)
     try:
         latest = run_history.read(DATA_DIR, latest=True)
         history = run_history.read(DATA_DIR)
@@ -993,7 +997,7 @@ def build_status() -> dict:
         "env": env_summary(),
         "accounts": accounts,
         "schedule": schedule,
-        "scriptAutomation": browser_script.state(DATA_DIR) if WINDOWS and schedule["participation"] == "browser" else None,
+        "scriptAutomation": script_automation,
         "riskAcknowledged": risk_acknowledged(),
         "ui": dict(_ui_state),
         "cacheBytes": cache_size(),
@@ -1453,6 +1457,9 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"ok": False, "msg": "启动方式无效"}
             elif (body["openPage"] or body["scheduled"]) and not risk_acknowledged():
                 result = {"ok": False, "msg": "请先确认自动任务的使用风险"}
+            elif ((body["openPage"] or body["scheduled"])
+                  and browser_script.version_mismatch(DATA_DIR)):
+                result = {"ok": False, "msg": "当前油猴脚本版本不匹配，请先重新安装 Rewards 助手"}
             else:
                 result = {"ok": True, "scriptAutomation": browser_script.configure(DATA_DIR, body["openPage"], body["scheduled"])}
         elif self.path in {"/api/rewards/dashboard", "/api/rewards/redeem"} and not WINDOWS:

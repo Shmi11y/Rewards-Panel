@@ -1476,8 +1476,10 @@ async function loadRunHistory(){
       const pointsHelp=reviewPoints ? '<p class="sub">如需确认计分情况，请到微软 Rewards 核对对应账号的积分。</p>' : '';
       const retryAll=run.status!=='running'&&run.accounts.some(a=>historyAccountAction(a)==='retry')
         ?'<button class="ghost sm" data-run-action="retry-all"'+(historyActionPending?' disabled':'')+'>重试失败账号</button>':'';
+      const browserReopen=run.status==='failed'&&String(run.reason||'').includes('未收到 Rewards 助手响应')
+        ?'<button class="ghost sm" data-run-action="reopen"'+(historyActionPending?' disabled':'')+'>重新打开 Rewards</button>':'';
       const logButton=run.scheduleKind==='skipped' || ['reminded','assisted'].includes(run.status) || (run.status==='skipped'&&run.reason) ? '' : '<div class="run-entry-actions">'
-        +retryAll+'<button class="ghost sm" data-run-action="log">查看本次日志</button></div>';
+        +browserReopen+retryAll+'<button class="ghost sm" data-run-action="log">查看本次日志</button></div>';
       return '<details class="run-entry" data-run="'+id+'"'+(open?' open':'')+'><summary>'
         +runBadge(run.status)+'<span class="k">'+esc(runSummary(run))+'</span></summary><div class="run-entry-body">'
         +note+accounts+pointsHelp+logButton+'</div></details>';
@@ -1541,10 +1543,29 @@ $('runHistoryList').onclick=async event=>{
     await showRunLog(id,entry.querySelector('summary .k').textContent);
     return;
   }
+  if(action==='reopen'){
+    if(historyActionPending) return;
+    historyActionPending=true;
+    const accountButtons=()=>$('runHistoryList').querySelectorAll('button[data-email],button[data-run-action=retry-all],button[data-run-action=reopen]');
+    accountButtons().forEach(item=>item.disabled=true);
+    try{
+      historyFeedback('正在重新打开 Rewards…');
+      const opened=await post('/api/rewards/dashboard',{});
+      if(!opened.ok) throw new Error(opened.msg||'无法打开 Rewards');
+      const recorded=await post('/api/run',{});
+      historyFeedback(recorded.ok?'已重新打开 Rewards，并创建新的浏览器辅助记录。':(recorded.msg||'无法创建辅助记录'));
+      if(recorded.ok) await tick();
+    }catch(error){ historyFeedback(error.message||'无法重新打开 Rewards'); }
+    finally{
+      historyActionPending=false;
+      accountButtons().forEach(item=>item.disabled=false);
+    }
+    return;
+  }
   if(historyActionPending) return;
   if(action!=='login' && !await confirmRisk()) return;
   historyActionPending=true;
-  const accountButtons=()=>$('runHistoryList').querySelectorAll('button[data-email],button[data-run-action=retry-all]');
+  const accountButtons=()=>$('runHistoryList').querySelectorAll('button[data-email],button[data-run-action=retry-all],button[data-run-action=reopen]');
   accountButtons().forEach(button=>button.disabled=true);
   const endpoint='/api/runs/'+id+'/'+action;
   try{
@@ -2574,16 +2595,18 @@ let scriptAutomationBusy=false;
 
 function renderScriptAutomation(state){
   if(scriptAutomationBusy) return;
-  $('scriptOpenPage').disabled=$('scriptScheduled').disabled=!state;
+  const incompatible=!!(state?.connected && state.scriptVersion && state.scriptVersionOk===false);
+  $('scriptOpenPage').disabled=$('scriptScheduled').disabled=!state||incompatible;
   $('scriptOpenPage').checked=!!state?.openPage;
   $('scriptScheduled').checked=!!state?.scheduled;
   $('resumeScriptTasks').hidden=!state?.hold;
   browserFeedback('scriptAutomationStatus',state?.hold ? state.hold+'，脚本已暂停。'
+    : incompatible ? `脚本版本 ${state.scriptVersion} 与面板需要的 ${state.expectedScriptVersion} 不匹配，请打开安装教程重新导入。`
     : state?.unanswered ? '脚本没有接到上一次定时请求。请检查所选浏览器中的脚本版本和权限。' : '');
   const check=$('checkScriptConnection');
   if(check) check.disabled=!state || scriptAutomationBusy;
   const connection=state?.connected
-    ? '已连接 · '+(state.scriptVersion?'脚本 '+state.scriptVersion:'脚本版本未知')+(state.lastPage?' · '+state.lastPage:'')
+    ? (incompatible?'已连接但版本不匹配 · ':'已连接 · ')+(state.scriptVersion?'脚本 '+state.scriptVersion:'脚本版本未知')+(state.lastPage?' · '+state.lastPage:'')
     : state?.lastSeen ? '未连接 · 上次响应已过期，请在所选浏览器打开 Rewards'
     : '尚未连接 · 请先在所选浏览器打开 Rewards';
   browserFeedback('scriptConnectionFeedback',connection);
@@ -2627,7 +2650,7 @@ async function checkScriptConnection(){
     await loadBrowserPreferences();
     const state=browserSetup?.scriptAutomation;
     browserFeedback('scriptConnectionFeedback',state?.connected
-      ? '已连接 · '+(state.scriptVersion?'脚本 '+state.scriptVersion:'脚本版本未知')+(state.lastPage?' · '+state.lastPage:'')
+      ? (state.scriptVersionOk===false?'已连接但版本不匹配 · ':'已连接 · ')+(state.scriptVersion?'脚本 '+state.scriptVersion:'脚本版本未知')+(state.lastPage?' · '+state.lastPage:'')
       : '未连接。请在所选 Edge 或 Chrome 中打开 Rewards，并确认 Tampermonkey 已启用。');
   }catch(error){
     browserFeedback('scriptConnectionFeedback','检查失败，请稍后重试。');
