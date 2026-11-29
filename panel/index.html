@@ -200,6 +200,8 @@
   .run-entry-body{padding:0 0 12px 16px;overflow-wrap:anywhere}
   .run-entry-body td:last-child{white-space:nowrap}
   .run-entry-actions{margin:10px 0 6px}
+  .run-startup-help{background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:10px}
+  .run-startup-help .sub{margin:4px 0 8px}
   .run-points-help{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:10px 0}
   .run-log{height:auto;max-height:57vh;margin-bottom:0}
   #diagnosticsText{height:auto;max-height:min(490px,calc(85vh - 165px))}
@@ -277,6 +279,16 @@
   .dlg p{color:var(--muted);font-size:12.5px;margin-bottom:14px}
   .dlg input{width:100%;background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:9px 12px;color:var(--text);font:inherit;outline:none}
   .dlg .foot{display:flex;justify-content:flex-end;gap:9px;margin-top:20px}
+  #feedbackDialog{width:min(650px,calc(100% - 36px));max-height:88vh;overflow:auto}
+  .feedback-form{display:grid;gap:12px}
+  .feedback-form label{display:grid;gap:5px;color:var(--muted);font-size:12.5px}
+  .feedback-form textarea,.feedback-form select{width:100%;background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:8px 10px;color:var(--text);font:inherit;outline:none}
+  .feedback-form textarea{min-height:72px;resize:vertical}
+  .feedback-form textarea:focus,.feedback-form select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accentS)}
+  .feedback-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:14px}
+  #feedbackDraft{min-height:155px}
+  #feedbackDialog [hidden]{display:none}
+  .notice-feedback{justify-self:end}
   #toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(14px);background:#1b2330;color:#fff;border-radius:10px;padding:9px 18px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:60}
   #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
   .frow{display:grid;grid-template-columns:100px 1fr;gap:12px;align-items:center;margin-bottom:11px}
@@ -795,6 +807,13 @@
                 <button class="ghost" id="previewDiagnostics">预览诊断报告</button>
               </div>
             </div>
+            <div class="card">
+              <h2>问题反馈</h2>
+              <p class="sub">填写问题和复现步骤，自动带上版本、模式和运行编号。提交前可核对脱敏内容。</p>
+              <div class="inline card-actions">
+                <button class="primary" id="openFeedback">提交反馈</button>
+              </div>
+            </div>
           </div>
           <div class="about-column about-tools">
             <div class="card">
@@ -1123,6 +1142,44 @@
     <button class="primary" id="saveDiagnostics" disabled>保存诊断报告</button>
   </div>
 </dialog>
+<dialog class="run-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
+  <div class="run-dialog-head">
+    <h2 id="feedbackTitle">提交问题反馈</h2>
+    <form method="dialog"><button class="ghost sm" autofocus>关闭</button></form>
+  </div>
+  <details class="sub">
+    <summary>怎样反馈更有效？</summary>
+    <p>写清楚发生了什么、怎么复现、原本期待什么。任务失败时，从「运行记录」展开对应记录并查看本次日志，可手动补充相关错误。分享前请检查正文和截图，删除账号、路径和凭据。</p>
+  </details>
+  <form class="feedback-form card-actions" id="feedbackForm">
+    <label>问题类型
+      <select id="feedbackType">
+        <option>任务失败</option><option>登录问题</option><option>余额问题</option>
+        <option>定时计划</option><option>油猴模式</option><option>界面问题</option><option>其他</option>
+      </select>
+    </label>
+    <label>实际结果<textarea id="feedbackDescription" required maxlength="1200" placeholder="发生了什么？"></textarea></label>
+    <label>复现步骤<textarea id="feedbackSteps" maxlength="1200" placeholder="1. …&#10;2. …&#10;3. …"></textarea></label>
+    <label>期望结果<input class="fin" id="feedbackExpected" maxlength="450"></label>
+    <label>运行编号（可选）<input class="fin" id="feedbackRunId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" placeholder="例如 42"></label>
+    <div class="inline">
+      <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeReport">附上脱敏诊断摘要</label>
+      <button class="primary" id="prepareFeedback" type="submit">预览反馈</button>
+    </div>
+  </form>
+  <p class="sub card-actions" id="feedbackStatus" role="status"></p>
+  <div id="feedbackPreview" class="card-actions" hidden>
+    <label for="feedbackDraft" class="k">反馈正文，可在这里删除个人信息或补充已脱敏的错误片段</label>
+    <textarea class="fin" id="feedbackDraft"></textarea>
+    <p class="sub" id="feedbackHandoff" role="status"></p>
+    <div class="feedback-actions">
+      <button class="ghost" id="copyFeedback">复制正文</button>
+      <button class="ghost" id="saveFeedbackReport">保存反馈 TXT</button>
+      <a class="button-link ghost" id="sendFeedbackEmail" target="_blank" rel="noopener noreferrer" hidden>打开邮件草稿 ↗</a>
+      <a class="button-link" id="openFeedbackIssue" target="_blank" rel="noopener noreferrer">打开 GitHub Issue ↗</a>
+    </div>
+  </div>
+</dialog>
 <dialog class="run-dialog" id="schedulePauseDialog" aria-labelledby="schedulePauseTitle">
   <div class="run-dialog-head">
     <h2 id="schedulePauseTitle">暂停到指定时间</h2>
@@ -1351,7 +1408,12 @@ function renderNotifications(result){
   $('notificationList').innerHTML=visible.length?visible.map(item=>{
     const body='<span class="notice-head"><b>'+esc(item.title)+'</b><time class="sub">'+RUN_TIME.format(new Date(item.createdAt*1000))+'</time></span>'
       +'<span class="sub">'+esc(item.message)+'</span>';
-    if(item.runId) return '<button class="ghost notice-row" data-notification-run="'+item.runId+'">'+body+'</button>';
+    if(item.runId){
+      const runId=Number(item.runId);
+      const feedback=['failed','login','restriction'].includes(item.category)
+        ? '<button class="ghost sm notice-feedback" data-feedback-run="'+runId+'" data-feedback-type="'+(item.category==='login'?'登录问题':'任务失败')+'">反馈此问题</button>' : '';
+      return '<button class="ghost notice-row" data-notification-run="'+runId+'">'+body+'</button>'+feedback;
+    }
     if(item.category==='reminder') return '<a class="button-link ghost notice-row" href="'+REWARDS_DASHBOARD+'" target="_blank" rel="noopener noreferrer" data-rewards-dashboard>'+body+'</a>';
     return '<div class="notice-row">'+body+'</div>';
   }).join(''):'<div class="empty">暂无通知</div>';
@@ -1721,7 +1783,9 @@ function renderRunHistory(target=null){
         +esc(accountPointsResult(account))+'</td><td>'+esc(HOLD_REASONS[account.restriction]||account.phase||'')
         +(account.phase&&button?' ':'')+button+'</td></tr>';
     }).join('');
-    const note=run.reason ? '<p class="sub">'+esc(run.reason)+'</p>' : '';
+    const note=run.startupHelp ? renderStartupHelp(run)
+      : run.reason ? '<p class="sub">'+esc(run.reason)+'</p>'
+      : !run.script && ['failed','unknown'].includes(run.status) ? '<p class="sub">暂未识别具体原因，请查看本次日志。</p>' : '';
     const manualEntry=run.script||['reminded','assisted'].includes(run.status);
     const accounts=manualEntry ? '' : results ? '<div class="history-results"><table><thead><tr><th>账号</th><th>任务结果</th><th>积分变化</th><th>操作</th></tr></thead><tbody>'
       +results+'</tbody></table></div>' : '<p class="sub">'+(run.status==='running'?'运行结束后显示账号结果':'暂无账号结果')+'</p>';
@@ -1734,7 +1798,8 @@ function renderRunHistory(target=null){
       ?'<button class="ghost sm" data-run-action="reopen"'+(historyActionPending?' disabled':'')+'>在 '+esc(BROWSER_LABELS[run.script.browser])+' 中打开 Rewards ↗</button>':'';
     const logButton=manualEntry || run.scheduleKind==='skipped' || (run.status==='skipped'&&run.reason)
       ? '' : '<button class="ghost sm" data-run-action="log">查看本次日志</button>';
-    const actions=browserReopen+retryAll+logButton;
+    const actions=browserReopen+retryAll+logButton+
+      '<button class="ghost sm" data-feedback-run="'+id+'" data-feedback-type="'+(run.status==='needs_login'?'登录问题':run.script?'油猴模式':'任务失败')+'">反馈此问题</button>';
     return '<details class="run-entry" data-run="'+id+'"'+(open?' open':'')+'><summary>'
       +runBadge(run.status)+'<span class="k">'+esc(runSummary(run))+'</span></summary><div class="run-entry-body">'
       +note+(run.script?scriptRunDetails(run.script):'')+accounts+pointsHelp
@@ -1749,6 +1814,14 @@ function renderRunHistory(target=null){
       historyFeedback('找不到通知对应的运行记录。这里只显示最近 7 天的记录。');
     }
   }
+}
+
+function renderStartupHelp(run){
+  const help=run.startupHelp;
+  const page=help.page==='participation' && STATUS?.app?.platform!=='windows'?'about':help.page;
+  const label={about:'打开关于',accounts:'检查账号',settings:'打开任务设置',participation:'打开浏览器设置'}[page];
+  return '<div class="run-startup-help"><strong>'+esc(run.reason)+'</strong><p class="sub">'+esc(help.text)
+    +'</p><button class="ghost sm" data-startup-help-page="'+esc(page)+'">'+esc(label)+'</button></div>';
 }
 $('historyFilters').onchange=()=>renderRunHistory();
 $('clearHistoryFilters').onclick=()=>{
@@ -1812,6 +1885,11 @@ function historyFeedback(message){
 }
 
 $('runHistoryList').onclick=async event=>{
+  const helpButton=event.target.closest('[data-startup-help-page]');
+  if(helpButton){
+    nav(helpButton.dataset.startupHelpPage);
+    return;
+  }
   const button=event.target.closest('button[data-run-action]');
   if(!button) return;
   const entry=button.closest('.run-entry');
@@ -1889,7 +1967,8 @@ function renderHealthAccounts(items){
       const failure=a.lastFailureRun ? esc((a.lastFailure?RUN_TIME.format(new Date(a.lastFailure*1000))+' · ':'')
         +(a.lastFailureReason||RUN_STATUSES[a.lastFailureStatus]||'异常'))
         +' <button class="ghost sm" data-health-run="'+Number(a.lastFailureRun)+'">查看记录</button>' : '—';
-      return '<tr><td>'+esc(a.alias||a.email)+(a.enabled?'':' · 已停用')+'</td><td>'+login+'</td><td>'+esc(hold)+'</td><td>'+failure+'</td></tr>';
+      const feedback=a.needsLogin ? ' <button class="ghost sm" data-feedback-run="'+Number(a.lastFailureRun||0)+'" data-feedback-type="登录问题">反馈登录问题</button>' : '';
+      return '<tr><td>'+esc(a.alias||a.email)+(a.enabled?'':' · 已停用')+'</td><td>'+login+feedback+'</td><td>'+esc(hold)+'</td><td>'+failure+'</td></tr>';
     }).join('')+'</tbody></table></div>' : '<p class="sub">没有符合条件的账号。</p>';
   const list=$('healthAccounts');
   if(list.dataset.content!==content){
@@ -2544,6 +2623,127 @@ $('saveDiagnostics').onclick=()=>{
   const report=$('diagnosticsText').textContent;
   downloadText(report,'RewardsPanel-diagnostics.txt','text/plain;charset=utf-8');
 };
+
+const FEEDBACK_ISSUE_URL='https://github.com/Shmi11y/Rewards-Panel/issues/new';
+let feedbackRequest=0;
+let feedbackEmail='';
+function resetFeedbackPreview(){
+  feedbackRequest++;
+  $('prepareFeedback').disabled=false;
+  $('feedbackPreview').hidden=true;
+  $('feedbackStatus').textContent='';
+}
+function openFeedback(runId='',type='任务失败'){
+  const dialog=$('feedbackDialog');
+  if(dialog.open) return;
+  $('feedbackForm').reset();
+  $('feedbackRunId').value=runId;
+  $('feedbackType').value=type;
+  resetFeedbackPreview();
+  $('feedbackDraft').value='';
+  dialog.showModal();
+}
+function updateFeedbackLinks(){
+  const body=$('feedbackDraft').value;
+  const type=$('feedbackType').value;
+  const issue=new URL(FEEDBACK_ISSUE_URL);
+  issue.search=new URLSearchParams({title:'['+type+']',body}).toString();
+  const issueFits=issue.href.length<=7500;
+  $('openFeedbackIssue').href=issueFits?issue.href:FEEDBACK_ISSUE_URL+'?template=bug_report.md';
+  let mailFits=true;
+  const email=$('sendFeedbackEmail');
+  email.hidden=!feedbackEmail;
+  if(feedbackEmail){
+    const base='mailto:'+feedbackEmail+'?subject='+encodeURIComponent('Rewards Panel '+type);
+    const draft=base+'&body='+encodeURIComponent(body.replace(/[\uD800-\uDFFF]/gu, '\uFFFD'));
+    mailFits=draft.length<=1800;
+    email.href=mailFits?draft:base;
+  }
+  $('feedbackHandoff').textContent=!issueFits||!mailFits
+    ?'正文较长。如果打开的草稿为空，请复制正文后粘贴。':'请检查正文和附件。GitHub Issue 公开可见。';
+}
+$('openFeedback').onclick=()=>openFeedback();
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-feedback-run]');
+  if(!button) return;
+  $('notificationDialog').close();
+  openFeedback(button.dataset.feedbackRun==='0'?'':button.dataset.feedbackRun,button.dataset.feedbackType);
+});
+$('feedbackForm').oninput=resetFeedbackPreview;
+$('feedbackDraft').oninput=updateFeedbackLinks;
+$('feedbackForm').onsubmit=async event=>{
+  event.preventDefault();
+  const actual=$('feedbackDescription').value.trim();
+  if(!actual){
+    $('feedbackStatus').textContent='请填写实际结果。';
+    $('feedbackDescription').focus();
+    return;
+  }
+  resetFeedbackPreview();
+  const request=feedbackRequest;
+  const query=new URLSearchParams({run:$('feedbackRunId').value.trim(),
+    report:$('feedbackIncludeReport').checked?'1':'0'});
+  $('prepareFeedback').disabled=true;
+  $('feedbackStatus').textContent='正在整理反馈…';
+  try{
+    const response=await fetch('/api/feedback?'+query,{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    if(!response.ok) throw new Error('无法读取反馈信息，请重试。');
+    const context=await response.json();
+    if(request!==feedbackRequest||!$('feedbackDialog').open) return;
+    if(context.runMissing) throw new Error('找不到该运行记录。请检查编号，或清空编号后继续。');
+    const run=context.run;
+    const browserName=BROWSER_LABELS[run?.script?.browser];
+    const lines=[
+      '问题类型：'+$('feedbackType').value,
+      '实际结果：'+actual,
+      '复现步骤：'+($('feedbackSteps').value.trim()||'未填写'),
+      '期望结果：'+($('feedbackExpected').value.trim()||'未填写'),
+      '',
+      'Rewards Panel 版本：'+(context.version||'未知'),
+      '任务引擎版本：'+(context.engine||'未知'),
+      '平台：'+context.platform,
+      '参与模式：'+(RUN_MODES[run?run.mode:context.mode]||'模式未记录'),
+    ];
+    if(run){
+      lines.push('运行编号：'+run.id,
+        '发生时间：'+new Date(run.startedAt*1000).toISOString(),
+        '触发方式：'+(RUN_TRIGGERS[historyTrigger(run)]||'未记录'),
+        '运行结果：'+(RUN_STATUSES[run.status]||'未知'));
+      if(Number.isInteger(run.exitCode)) lines.push('退出码：'+run.exitCode);
+      if(run.startupFailure) lines.push('已识别的错误：'+run.startupFailure);
+    }
+    if(browserName) lines.push('本次脚本浏览器：'+browserName);
+    if(context.platform==='Windows'){
+      lines.push('当前浏览器设置：'+(BROWSER_LABELS[context.browser]||BROWSER_LABELS.default));
+    }
+    if(context.report) lines.push('',context.report.trimEnd());
+    feedbackEmail=context.email;
+    $('feedbackDraft').value=lines.join('\n');
+    updateFeedbackLinks();
+    $('feedbackPreview').hidden=false;
+    $('feedbackStatus').textContent='';
+    $('feedbackDraft').focus();
+  }catch(error){
+    if(request===feedbackRequest&&$('feedbackDialog').open) $('feedbackStatus').textContent=error.message;
+  }finally{
+    if(request===feedbackRequest) $('prepareFeedback').disabled=false;
+  }
+};
+$('copyFeedback').onclick=async()=>{
+  const draft=$('feedbackDraft');
+  try{
+    await navigator.clipboard.writeText(draft.value);
+    $('feedbackStatus').textContent='已复制反馈正文。';
+  }catch(error){
+    draft.focus();
+    draft.select();
+    $('feedbackStatus').textContent='正文已选中，请手动复制。';
+  }
+};
+$('saveFeedbackReport').onclick=()=>{
+  downloadText($('feedbackDraft').value,'RewardsPanel-feedback.txt','text/plain;charset=utf-8');
+};
+
 
 $('exportSettings').onclick=async()=>{
   const status=$('backupStatus');

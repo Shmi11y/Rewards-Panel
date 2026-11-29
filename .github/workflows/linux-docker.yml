@@ -103,6 +103,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Build and verify the portable Windows package
         shell: pwsh
         run: |
@@ -113,6 +116,12 @@ jobs:
           $bundle = Join-Path $env:RUNNER_TEMP 'rewards-windows'
           Expand-Archive -LiteralPath RewardsPanel-windows-x64-lite.zip -DestinationPath $bundle
           $root = Join-Path $bundle 'RewardsPanel'
+          Push-Location (Join-Path $root 'app')
+          try {
+            & ./node.exe -e "require('./dist/browser/Browser'); require('./dist/util/Load'); require('./dist/util/SessionStore')"
+            if ($LASTEXITCODE) { throw 'Windows archive task engine could not be loaded' }
+          }
+          finally { Pop-Location }
           $python = Join-Path $root 'runtime/python/python.exe'
           $env:REWARDS_DATA_DIR = Join-Path $bundle 'test-data'
           $log = Join-Path $bundle 'server.log'

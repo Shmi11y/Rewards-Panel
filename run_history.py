@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import gzip
 import json
 import os
@@ -61,9 +62,26 @@ ACCOUNT_FAILURES = {"failed", "needs_login", "skipped", "restricted"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BUSY_EXIT = 75
 RUN_LOG_LIMIT = 512 * 1024
+FAILURE_OUTPUT_LIMIT = 32 * 1024
 NOTIFICATION_LIMIT = 200
 MAX_PAUSE_TIMESTAMP = 32_503_680_000
 BROWSER_CHANNELS = ("msedge", "chrome", "chromium")
+START_FAILURE_HELP = {
+    "缺少 Node.js": ("在「关于」运行自检。Windows 可重新完整解压便携包，Linux 请检查 Node.js 是否已安装。", "about"),
+    "缺少 app/node.exe": ("在「关于」运行自检，并重新完整解压便携包。", "about"),
+    "缺少 app/dist/index.js": ("从发布页重新下载并完整解压对应平台的安装包。", "about"),
+    "缺少 task-data.cjs": ("从发布页重新下载并完整解压对应平台的安装包。", "about"),
+    "任务引擎依赖缺失": ("重新完整解压发布包。若从源码运行，请按 README 安装和构建依赖。", "about"),
+    "任务配置文件缺失": ("检查数据目录中的 config.json。可重新打开面板初始化配置，再到「任务设置」核对。", "settings"),
+    "任务配置文件格式无效": ("检查 config.json 是否为有效的 JSON，或从面板导入一份有效的设置备份。", "about"),
+    "没有可供引擎读取的账号": ("在「账号」检查是否已添加并启用至少一个账号。", "accounts"),
+    "未找到 Google Chrome": ("安装 Google Chrome，或选择已安装的浏览器后再试。", "participation"),
+    "未找到 Microsoft Edge": ("安装 Microsoft Edge，或选择已安装的浏览器后再试。", "participation"),
+    "浏览器内核未安装或不完整": ("Windows 可在「参与模式」下载备用 Chromium。Linux 或 Docker 请按 README 核对安装步骤。", "participation"),
+    "浏览器缺少系统依赖": ("在 Linux 上按 README 补装 Chromium 系统依赖。若使用 Docker，请检查镜像是否完整。", "about"),
+    "系统拒绝启动 Node.js": ("检查程序目录的执行权限，以及系统安全软件是否拦截了 Node.js。", "about"),
+    "Node.js 无法在此系统上启动": ("确认安装包与系统架构匹配，并重新完整解压程序。", "about"),
+}
 
 
 def windows_browser_paths() -> dict[str, str]:
@@ -104,15 +122,19 @@ def configured_browser_channel(data: Path) -> str:
     return channel if channel in BROWSER_CHANNELS else ""
 
 
-def engine_browser_channel(data: Path) -> str:
+def engine_browser_channel(data: Path, paths: dict[str, str] | None = None) -> str:
     channel = configured_browser_channel(data)
-    if channel or os.name != "nt":
+    if os.name != "nt" or channel == "chromium":
         return channel or "chromium"
-    paths = windows_browser_paths()
+    if paths is None:
+        paths = windows_browser_paths()
+    if paths.get(channel):
+        return channel
     default = windows_default_browser_channel()
     if paths.get(default):
         return default
     return next((name for name, path in paths.items() if path), "chromium")
+
 
 def _log_file(data: Path, run_id: int) -> Path:
     return data / "run-logs" / f"{run_id}.log"
@@ -587,11 +609,13 @@ def _view(row: sqlite3.Row) -> dict:
             mode = "reminder"
         elif accounts or row["engine_pid"]:
             mode = "automatic"
+    help_entry = START_FAILURE_HELP.get(row["reason"]) if status == "failed" else None
     return {
         "id": row["id"], "source": row["source"], "startedAt": row["started_at"],
         "finishedAt": row["finished_at"], "status": status, "exitCode": row["exit_code"],
         "accounts": accounts, "points": points, "pointsOutcome": _points_outcome(status, points, accounts),
         "reason": row["reason"],
+        "startupHelp": {"text": help_entry[0], "page": help_entry[1]} if help_entry else None,
         "scheduledAt": row["scheduled_at"] if "scheduled_at" in fields else None,
         "scheduleKind": row["schedule_kind"] if "schedule_kind" in fields else None,
         "script": script, "mode": mode,
@@ -953,9 +977,12 @@ def _watch_account_holds(data: Path, run_id: int, done: threading.Event) -> None
         done.wait(0.4)
 
 
-def _capture_output(source, destination) -> None:
+def _capture_output(source, destination) -> bytes:
     console = getattr(sys.stdout, "buffer", None)
+    tail = bytearray()
     while chunk := source.read1(64 * 1024):
+        tail.extend(chunk)
+        del tail[:-FAILURE_OUTPUT_LIMIT]
         if destination is not None:
             try:
                 destination.write(chunk)
@@ -967,6 +994,40 @@ def _capture_output(source, destination) -> None:
                 console.flush()
             except OSError:
                 console = None
+    return bytes(tail)
+
+
+def _engine_failure(output: bytes, *, before_accounts: bool) -> str | None:
+    text = output.decode("utf-8", errors="replace")
+    text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
+    if match := re.search(r"\bbrowserType\.launch(?:PersistentContext)?: Chromium distribution '(chrome|msedge)' is not found\b", text):
+        return "未找到 " + {"chrome": "Google Chrome", "msedge": "Microsoft Edge"}[match[1]]
+    if re.search(r"\bbrowserType\.launch(?:PersistentContext)?: Executable doesn't exist at [^\r\n]*[\\/]chromium(?:_headless_shell)?-\d+[\\/]", text):
+        return "浏览器内核未安装或不完整"
+    if "Host system is missing dependencies to run browsers." in text:
+        return "浏览器缺少系统依赖"
+    if before_accounts:
+        if ("Error: config.json not found - place it in the project root" in text
+                or re.search(r"(?m)^Error: ENOENT: [^\n]+, open '[^\r\n]*[\\/]config\.json'\r?\n"
+                             r"\s+at [^\n]+\n\s+at (?:Object\.)?loadConfig \(", text)):
+            return "任务配置文件缺失"
+        if re.search(r"(?m)^SyntaxError: [^\n]+\n\s+at JSON\.parse [^\n]+\n\s+at (?:Object\.)?loadConfig \(", text):
+            return "任务配置文件格式无效"
+        if ("Error: No accounts found in environment. Set at least one ACCOUNT_N_EMAIL" in text
+                or re.search(r"(?m)^Error: ENOENT: [^\n]+, open '[^\r\n]*[\\/]\.env'\r?\n"
+                             r"\s+at [^\n]+\n\s+at ensureEnvLoaded \(", text)):
+            return "没有可供引擎读取的账号"
+        if re.search(r"(?m)^Error: Cannot find module ['\"]", text):
+            return "任务引擎依赖缺失"
+    return None
+
+
+def _engine_start_error(error: OSError) -> str:
+    if isinstance(error, PermissionError):
+        return "系统拒绝启动 Node.js"
+    if getattr(error, "winerror", None) in (193, 216) or error.errno == errno.ENOEXEC:
+        return "Node.js 无法在此系统上启动"
+    return "无法启动引擎或读取运行结果"
 
 
 def valid_pause_deadline(value) -> bool:
@@ -1060,7 +1121,9 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
                        PLAYWRIGHT_BROWSERS_PATH=str(ROOT / "browser"), REWARDS_RUN_EVENTS=str(events),
                        NODE_NO_WARNINGS="1", REWARDS_RUN_ID=str(run_id))
             if os.name == "nt":
-                env["REWARDS_TASK_BROWSER"] = engine_browser_channel(data)
+                browser_paths = windows_browser_paths()
+                env["REWARDS_TASK_BROWSER"] = engine_browser_channel(data, browser_paths)
+                env["REWARDS_TASK_BROWSER_PATHS"] = json.dumps(browser_paths)
             node, entry, preload = node_path(ROOT), ROOT / "app/dist/index.js", ROOT / "task-data.cjs"
             missing = next((path for path in (entry, preload) if not path.is_file()), None)
             if node is None or not node.is_file():
@@ -1076,31 +1139,40 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
                 except OSError:
                     capture = None
                 try:
-                    with subprocess.Popen([str(node), "--require", str(preload), str(entry)],
-                                          cwd=ROOT / "app", env=env, creationflags=flags,
-                                          start_new_session=os.name != "nt",
-                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
-                        with closing(_connect(data)) as conn, conn:
-                            conn.execute("UPDATE runs SET engine_pid = ? WHERE id = ?", (proc.pid, run_id))
-                            stop = conn.execute("SELECT stop_requested FROM runs WHERE id = ?", (run_id,)).fetchone()[0]
-                        if stop:
-                            stop_engine(proc.pid)
-                        assert proc.stdout is not None
-                        done = threading.Event()
-                        watcher = threading.Thread(target=_watch_account_holds, args=(data, run_id, done), daemon=True)
-                        watcher.start()
-                        try:
-                            _capture_output(proc.stdout, capture)
-                            code = proc.wait()
-                        finally:
-                            done.set()
-                            watcher.join()
+                    try:
+                        proc = subprocess.Popen([str(node), "--require", str(preload), str(entry)],
+                                                cwd=ROOT / "app", env=env, creationflags=flags,
+                                                start_new_session=os.name != "nt",
+                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    except OSError as error:
+                        reason = _engine_start_error(error)
+                        proc = None
+                    if proc is not None:
+                        with proc:
+                            with closing(_connect(data)) as conn, conn:
+                                conn.execute("UPDATE runs SET engine_pid = ? WHERE id = ?", (proc.pid, run_id))
+                                stop = conn.execute("SELECT stop_requested FROM runs WHERE id = ?", (run_id,)).fetchone()[0]
+                            if stop:
+                                stop_engine(proc.pid)
+                            assert proc.stdout is not None
+                            done = threading.Event()
+                            watcher = threading.Thread(target=_watch_account_holds, args=(data, run_id, done), daemon=True)
+                            watcher.start()
+                            try:
+                                output = _capture_output(proc.stdout, capture)
+                                code = proc.wait()
+                            finally:
+                                done.set()
+                                watcher.join()
+                        status, accounts, points = _results(events, code)
+                        before_accounts = all(row["status"] == "not_run" for row in accounts)
+                        if status == "failed" and not any(row["status"] in {"needs_login", "restricted"} for row in accounts):
+                            reason = _engine_failure(output, before_accounts=before_accounts)
+                        if not reason and before_accounts and status in {"failed", "unknown"}:
+                            reason = f"引擎退出，未返回账号结果（退出码 {code}）"
                 finally:
                     if capture is not None:
                         capture.close()
-                status, accounts, points = _results(events, code)
-                if status in {"failed", "partial"} and not accounts:
-                    reason = f"引擎退出，未返回账号结果（退出码 {code}）"
         finally:
             for event_file in events.glob("*.jsonl"):
                 event_file.unlink(missing_ok=True)

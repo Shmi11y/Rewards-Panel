@@ -2,17 +2,19 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v0.1.26
+## 下载 v0.1.27
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.26/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.26/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.26/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.27/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.27/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.27/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
+
+v0.1.27 补齐了 Windows 便携包缺失的任务引擎模块。如果旧版能打开面板，但点「开始任务」很快失败，请升级到 v0.1.27。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 ![Rewards 面板总览，显示积分余额、账号健康、最近运行和定时状态](docs/home-overview.png)
 
@@ -42,7 +44,7 @@ Windows 默认使用系统浏览器，也可在「参与模式」指定 Edge、C
 
 *任务运行时显示当前账号、执行阶段和预计剩余时间。例如「全自动模式 · 手动启动」表示你点击了「开始任务」，随后由引擎执行。定时卡会显示下次运行时间。*
 
-在「账号 → 添加账号」完成登录，再到「任务设置」选择要执行的任务。Windows 任务使用「参与模式」中选定的浏览器。系统默认浏览器为 Edge 或 Chrome 时，引擎会调用对应浏览器，并使用独立的登录会话。任务结果可在「运行记录」查看。
+在「账号 → 添加账号」完成登录，再到「任务设置」选择要执行的任务。Windows 任务优先使用「参与模式」中选择的 Edge、Chrome 或备用 Chromium，并使用独立的登录会话。选定的 Edge 或 Chrome 未安装时，会尝试本机可用的浏览器。任务结果可在「运行记录」查看。
 
 ### 油猴脚本模式（Windows）
 
@@ -97,11 +99,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.26 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.26.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.27 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.27.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.26 rewards-panel:local
+   docker tag rewards-panel:0.1.27 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -170,6 +172,8 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 点击 Windows「运行失败」或「需要重新登录」通知的正文或「查看运行记录」按钮，可直接展开这次运行。程序留在托盘时会唤回面板。
 
 </details>
+
+如果任务启动失败，展开记录可查看已识别的原因和处理建议。需要进一步排查时，可点击「查看本次日志」或「反馈此问题」。
 
 运行记录支持按账号、模式、触发方式和结果筛选，也能只看异常。油猴记录显示搜索进度、当前阶段、积分变化和最后响应时间。记录会标明脚本未接手、运行中断、手动暂停或风险暂停。可以从记录在当次使用的浏览器中打开 Rewards。
 
@@ -311,6 +315,16 @@ Windows 便携包已包含 Python 和 Node.js。首次启动会复用系统已�
 - **定时暂停**：从首页或托盘暂停到明天或指定时间，截止时间跨重启保留，到期自动恢复，可随时立即恢复
 - **安全**：账号密码用 Windows DPAPI 加密存盘；本地接口需令牌；密码永不出现在接口响应里
 - **体验**：首次关窗选择，默认最小化到托盘，支持深浅色主题、窗口尺寸记忆、单实例、无边框窗口
+
+## 问题反馈
+
+遇到问题时，打开「关于 → 提交反馈」。如果某次任务失败，从失败通知或「运行记录」里的「反馈此问题」进入，运行编号会自动填入。账号健康详情也可以直接反馈登录问题。
+
+1. 写清楚实际发生了什么、如何复现、期望看到什么。运行记录里有「查看本次日志」，可以选取相关的错误行。
+2. 如需附加诊断信息，勾选「附上脱敏诊断摘要」，然后点「预览反馈」。应用会带上版本、平台、参与模式和可用的运行信息。分享前请检查正文和截图，删除邮箱、路径、密码、令牌等个人信息。
+3. 复制正文、保存反馈 TXT，或打开 GitHub Issue 草稿。GitHub Issue 公开可见。正文较长时，可复制后粘贴到草稿。也可直接使用仓库的问题模板。[打开问题反馈模板](https://github.com/Shmi11y/Rewards-Panel/issues/new?template=bug_report.md)
+
+反馈邮箱为 **2605155846@qq.com**。在反馈预览中点击「打开邮件草稿」，系统邮件客户端会预填收件人和主题。正文较长时，可用「复制正文」粘贴到邮件中，或把保存的反馈 TXT 加为附件。
 
 ## 从源码运行
 

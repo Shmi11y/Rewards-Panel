@@ -22,6 +22,7 @@ with ZipFile(sys.argv[1]) as archive:
         names.add(key)
     required = ("Rewards.exe", "Restore-Previous.exe", "VERSION", "desktop.py", "portable_launcher.py",
                 "panel/server.py", "panel/index.html", "app/node.exe", "app/dist/index.js",
+                "app/dist/browser/Browser.js", "app/dist/util/Load.js", "app/dist/util/SessionStore.js",
                 "runtime/python/python.exe", "runtime/python/pythonw.exe")
     if missing := {f"rewardspanel/{path.casefold()}" for path in required} - names:
         raise ValueError(f"Missing package entries: {sorted(missing)}")

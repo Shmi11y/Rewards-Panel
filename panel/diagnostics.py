@@ -38,9 +38,6 @@ ACCOUNT_STATUSES = {
     "not_run": "未运行", "unknown": "结果未知",
 }
 RUN_REASONS = {
-    "缺少 app/node.exe": "缺少 Node.js",
-    "缺少 app/dist/index.js": "缺少任务引擎",
-    "缺少 task-data.cjs": "缺少任务启动文件",
     "无法启动引擎或读取运行结果": "无法启动引擎或读取运行结果",
 }
 
@@ -141,16 +138,16 @@ def _startup_report(path: Path) -> list[str]:
     return report
 
 
-def _run_summary(data: Path) -> list[str]:
+def _run_summary(data: Path, selected: dict | None = None) -> list[str]:
     try:
-        runs = run_history.read(data)
+        runs = [selected] if selected is not None else run_history.read(data)
     except (sqlite3.Error, ValueError):
         return ["暂时无法读取运行记录"]
     for run in runs:
-        if run["status"] not in RUN_STATUSES:
+        if selected is None and run["status"] not in RUN_STATUSES:
             continue
         source = RUN_SOURCES.get(run["source"], "其他")
-        result = RUN_STATUSES[run["status"]]
+        result = RUN_STATUSES.get(run["status"], "其他")
         summary = [f"来源 {source}", f"结果 {result}"]
         try:
             started = datetime.fromtimestamp(run["startedAt"])
@@ -163,6 +160,8 @@ def _run_summary(data: Path) -> list[str]:
         reason = run["reason"]
         if reason in RUN_REASONS:
             summary.append(f"原因 {RUN_REASONS[reason]}")
+        elif reason in run_history.START_FAILURE_HELP:
+            summary.append(f"原因 {reason}")
         elif isinstance(reason, str) and re.fullmatch(r"引擎退出，未返回账号结果（退出码 -?[0-9]+）", reason):
             summary.append("原因 引擎未返回账号结果")
         accounts = run["accounts"]
@@ -176,13 +175,15 @@ def _run_summary(data: Path) -> list[str]:
     return ["最近 7 天没有失败或中断的运行记录"]
 
 
-def make_report(root: Path, data: Path, portable_version: str | None, engine_version: str) -> str:
+def make_report(root: Path, data: Path, portable_version: str | None, engine_version: str,
+                *, run: dict | None = None) -> str:
     engine = engine_version if re.fullmatch(r"v?[0-9]{1,9}(?:\.[0-9]{1,9}){2,3}", engine_version) else "未知"
     lines = [
         "Rewards Panel 脱敏诊断报告",
         f"便携版 {portable_version or '未知'}",
         f"任务引擎 {engine}",
         "", "启动日志节选", *_startup_report(root / "logs" / "launcher.log"),
-        "", "最近一次运行失败摘要", *_run_summary(data),
+        "", f"运行 #{run['id']} 摘要" if run else "最近一次运行失败摘要",
+        *_run_summary(data, run),
     ]
     return "\n".join(lines) + "\n"

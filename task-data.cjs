@@ -19,6 +19,23 @@ if (isMainThread) {
             // The engine caches this configuration for both the main process and workers.
             config.browserChannel = browserChannel;
         }
+        if (process.platform === 'win32' && process.env.REWARDS_TASK_BROWSER_PATHS) {
+            const paths = JSON.parse(process.env.REWARDS_TASK_BROWSER_PATHS);
+            const { chromium } = require('./app/node_modules/patchright');
+            const launch = chromium.launch.bind(chromium);
+            // The bundled engine, including its Edge fallback, selects a channel for each launch.
+            chromium.launch = async (options = {}) => {
+                const { channel } = options;
+                if (options.executablePath || (channel !== 'chrome' && channel !== 'msedge')) {
+                    return launch(options);
+                }
+                const executablePath = paths[channel];
+                if (!executablePath) {
+                    throw new Error(`browserType.launch: Chromium distribution '${channel}' is not found`);
+                }
+                return launch({ ...options, executablePath });
+            };
+        }
         config.contintueOnBotWarning = false;
         config.sessionPath = path.resolve(dataDir, config.sessionPath);
         if (process.env.REWARDS_RETRY_ACCOUNT === '1') {

@@ -42,6 +42,9 @@ TAMPERMONKEY_STORES = {
 }
 WINDOWS = os.name == "nt"
 CONTAINER = not WINDOWS and os.environ.get("REWARDS_CONTAINER") == "1"
+FEEDBACK_EMAIL = os.environ.get("REWARDS_FEEDBACK_EMAIL", "2605155846@qq.com").strip()
+if not re.fullmatch(r"[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", FEEDBACK_EMAIL):
+    FEEDBACK_EMAIL = ""
 
 
 def _data_dir() -> Path:
@@ -1450,6 +1453,30 @@ class Handler(BaseHTTPRequestHandler):
                 result = UPDATE_DOWNLOADS.status()
             else:
                 result = export_settings()
+            self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+        if urlsplit(self.path).path == "/api/feedback":
+            query = parse_qs(urlsplit(self.path).query)
+            run_id = query.get("run", [""])[0]
+            run = run_record(run_id) if run_id else None
+            version, engine = portable_version(), _app_version()
+            result = {
+                "email": FEEDBACK_EMAIL, "version": version, "engine": engine,
+                "mode": run_history.participation(DATA_DIR),
+                "browser": run_history.configured_browser_channel(DATA_DIR) if WINDOWS else "",
+                "platform": "Windows" if WINDOWS else "Docker" if CONTAINER else "Linux",
+                "runMissing": bool(run_id and not run),
+            }
+            if run:
+                result["run"] = {key: run[key] for key in
+                                 ("id", "mode", "startedAt", "source", "status", "scheduleKind", "exitCode")}
+                if run["startupHelp"]:
+                    result["run"]["startupFailure"] = run["reason"]
+                if script := run["script"]:
+                    result["run"]["script"] = {key: script.get(key) for key in ("browser", "trigger", "automatic")}
+            if query.get("report") == ["1"] and not result["runMissing"]:
+                result["report"] = diagnostics.make_report(ROOT, DATA_DIR, version, engine, run=run)
             self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
