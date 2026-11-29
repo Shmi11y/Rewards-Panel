@@ -9,6 +9,8 @@ from contextlib import closing
 from http.client import HTTPSConnection, HTTPException
 from pathlib import Path
 
+AUTH_COOKIE_DOMAIN = "live.com"
+
 ENDPOINTS = (
     ("rewards.bing.com", "/api/getuserinfo"),
     ("www.bing.com", "/rewards/panelflyout/getuserinfo?channel=BingFlyout&partnerId=BingRewards"),
@@ -47,7 +49,12 @@ def _cookie_header(state: dict, host: str, route: str) -> str:
         path = cookie.get("path", "/")
         name, value = cookie.get("name", ""), cookie.get("value", "")
         expiry = cookie.get("expires", -1)
-        if (host != domain.lstrip(".") and not (domain.startswith(".") and host.endswith(domain))):
+        bare = domain.lstrip(".")
+        same_site = host == bare or (domain.startswith(".") and host.endswith(domain))
+        # 微软把 Rewards 的认证 cookie 放在 .live.com 域。实测只补发这一批（6 条）
+        # 即可让 rewards.bing.com 返回 200；其余域一律不发，避免扩大凭据暴露面。
+        auth_cookie = bare == AUTH_COOKIE_DOMAIN
+        if not (same_site or auth_cookie):
             continue
         if route != path and not route.startswith(path.rstrip("/") + "/"):
             continue
