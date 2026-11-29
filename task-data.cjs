@@ -14,6 +14,11 @@ if (isMainThread) {
         // The published engine reads config.json and .env from its working directory.
         process.chdir(dataDir);
         const config = loader.loadConfig();
+        const browserChannel = process.env.REWARDS_TASK_BROWSER;
+        if (process.platform === 'win32' && ['msedge', 'chrome', 'chromium'].includes(browserChannel)) {
+            // The engine caches this configuration for both the main process and workers.
+            config.browserChannel = browserChannel;
+        }
         config.contintueOnBotWarning = false;
         config.sessionPath = path.resolve(dataDir, config.sessionPath);
         if (process.env.REWARDS_RETRY_ACCOUNT === '1') {

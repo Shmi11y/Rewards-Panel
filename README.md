@@ -1,62 +1,68 @@
 # Rewards 面板
 
-Rewards 面板是基于开源项目 Microsoft-Rewards-Script 的可视化面板，用于管理 Microsoft Rewards 账号、查看积分和日志、配置任务及安排定时运行。Windows 使用桌面窗口，Linux 和 Docker 使用本地浏览器访问。[Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
+Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-Windows 版提供[三种参与模式](#三种参与模式)，可以按自己的习惯切换。
-
-## 下载 v0.1.25
+## 下载 v0.1.26
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.25/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.25/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.25/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.26/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.26/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.26/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
-1. 将 ZIP 完整解压到本机可写入的目录，打开 `RewardsPanel` 文件夹。
-2. 双击带项目图标的 **`Rewards.exe`**。
-3. **首次启动请保持联网。** 已有 WebView2 会直接复用，缺少时会自动下载到软件目录。使用 WebView2 正常启动时，备用 Chromium 可在「参与模式」按需下载。
+将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-下载失败时，点击「重试」重新尝试，或点击「打开日志」查看解压目录中的 `logs/launcher.log`。
+![Rewards 面板总览，显示积分余额、账号健康、最近运行和定时状态](docs/home-overview.png)
 
-Python 和 Node.js 已随包提供。
+*Windows 桌面版总览。左侧「最近运行」显示本次使用的模式和触发方式，右侧可处理账号异常和定时计划。图中使用演示数据。*
 
 ## 三种参与模式
 
-首次选择后，总览会提示当前模式的下一步。之后可在侧边栏的「参与模式」切换。手动模式为推荐起点，Windows 版打开 Rewards 时默认跟随系统，也可指定 Edge、Chrome 或按需下载备用 Chromium。
+首次启动时选择参与模式。之后可在侧栏「配置 → 参与模式」查看和切换。点击总览的「最近运行」打开本次记录。要调整时间，点定时卡上的「编辑计划」。
 
-以下截图使用演示账号和模拟数据。
+| 模式 | 谁来执行 | 如何开始 |
+|---|---|---|
+| [手动模式](#手动模式)（推荐） | 你在微软网页上完成活动，面板按计划提醒 | 从总览打开 Rewards |
+| [全自动模式](#全自动模式) | 面板的任务引擎，可按计划运行 | 在账号页添加并登录账号 |
+| [油猴脚本模式](#油猴脚本模式windows)（Windows） | Rewards 网页上的助手，可手动启动或按设置自动启动 | 在 Edge 或 Chrome 安装 Tampermonkey 和 Rewards 助手 |
 
 ### 手动模式
 
-从总览点「打开 Rewards」，在浏览器里自己完成活动。面板负责显示余额、积分趋势和账号状态，也可以按计划提醒你。Linux 和 Docker 版的提醒显示在面板通知中。
+![手动模式总览，右上角显示打开 Rewards](docs/mode-manual.png)
 
-![手动模式总览，右上角是「打开 Rewards」，下方显示下次定时提醒](docs/mode-manual.png)
+*总览提示下一步，打开 Rewards 后可在浏览器自行完成活动。下方显示余额、账号状态和下次提醒。*
+
+Windows 默认使用系统浏览器，也可在「参与模式」指定 Edge、Chrome 或备用 Chromium。Linux 和 Docker 的提醒显示在面板通知中。
 
 ### 全自动模式
 
-在「账号 → 添加账号」完成登录，再到「任务设置」选择要执行的任务。之后可从总览点「开始任务」，也可设置每日定时。任务引擎使用独立的登录会话，结果可在「运行记录」查看。
+![全自动模式总览，右上角显示开始任务](docs/mode-automatic.png)
 
-![全自动模式总览，右上角是「开始任务」，下方显示上次运行结果和下次自动运行时间](docs/mode-automatic.png)
+*任务运行时显示当前账号、执行阶段和预计剩余时间。例如「全自动模式 · 手动启动」表示你点击了「开始任务」，随后由引擎执行。定时卡会显示下次运行时间。*
+
+在「账号 → 添加账号」完成登录，再到「任务设置」选择要执行的任务。Windows 任务使用「参与模式」中选定的浏览器。系统默认浏览器为 Edge 或 Chrome 时，引擎会调用对应浏览器，并使用独立的登录会话。任务结果可在「运行记录」查看。
 
 ### 油猴脚本模式（Windows）
 
-在本机 Edge 或 Chrome 里使用 Tampermonkey 和「Rewards 助手」。装好后默认从网页上的助手面板手动开始，也可开启「打开页面时自动开始」或「按现有定时计划自动开始」。页面自动启动支持必应首页和已登录的 Rewards 仪表盘。两种触发重叠时只启动一次。
+![Rewards 网页右下角的助手面板](docs/mode-userscript-assistant.png)
 
-启用自动启动后请保持桌面面板运行，可最小化到托盘。遇到登录失效、身份验证或计分受限时，助手会暂停并通知。到微软官网确认账号状态后，可在「参与模式」解除暂停。
+*助手在网页右下角显示「开始」「暂停」和「每日活动」。图中为公开页面的待机状态。*
 
-在「参与模式」点「打开并测试连接」，面板会在所选 Edge 或 Chrome 打开 Rewards，等待助手响应本次测试。测试期间不运行任务。
+<details>
+<summary>连接测试、模拟和自动启动设置</summary>
 
-开启「仅模拟流程」后，运行记录会列出触发方式、定时条件和将访问的页面，模拟期间不执行搜索或每日活动。还可以先点「预览模拟流程」检查配置。
+![油猴模式设置，显示脚本连接状态和模拟流程选项](docs/mode-userscript.png)
 
-Edge 和 Chrome 各自显示最近报告的脚本版本和连接状态。连接测试需要 Rewards 助手 1.2.1，可通过安装教程重新导入。若所选浏览器上次连接使用旧版助手，总览会提示更新，关闭后同版本不再提醒。
+*「油猴脚本安装」显示 Edge、Chrome 各自的连接状态。「脚本启动方式」集中设置自动开始、定时和模拟。*
 
-![油猴模式设置展示「检查脚本连接」按钮、已连接状态和已勾选的「仅模拟流程」](docs/mode-userscript.png)
+- **测试连接。** 点「打开并测试连接」，面板会在所选浏览器打开 Rewards 并等待助手回应。测试期间不运行任务。此功能需要 Rewards 助手 1.2.1。若所选浏览器上次连接使用旧版助手，总览会提示更新。关闭提示后，同一版本不再提醒。
+- **仅模拟流程。** 预览或记录触发条件和将访问的页面，模拟期间不执行搜索或每日活动。
+- **自动启动。** 可选择打开必应首页或已登录的 Rewards 仪表盘时启动，也可复用现有定时计划。两种触发重叠时只启动一次。使用自动启动时请保持面板运行，可最小化到托盘。
+- **账号暂停。** 遇到登录失效、身份验证或计分受限时，助手会暂停并通知。到微软官网确认账号状态后，可在「参与模式」解除暂停。
 
-打开 Rewards 后，网页右下角会显示「Rewards 助手」。下图展示了助手在公开页面上的待机界面。
-
-![Microsoft Rewards 网页右下角的 Rewards 助手，显示待机状态和「开始」「暂停」「每日活动」按钮](docs/mode-userscript-assistant.png)
+</details>
 
 <details>
 <summary>安装 Tampermonkey 和 Rewards 助手</summary>
@@ -91,11 +97,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.25 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.25.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.26 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.26.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.25 rewards-panel:local
+   docker tag rewards-panel:0.1.26 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -122,9 +128,9 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 ### 总览与运行记录
 
-![总览中的账号健康卡片显示需重新登录、已暂停和最近失败的账号数量](docs/home-overview.png)
+侧栏分为「工作台」「配置」「维护」三组。在「工作台」查看总览、账号和运行记录，在「配置」修改模式、任务和定时，在「维护」查看日志、版本和更新。
 
-在总览可查看余额、积分走势和最近运行。点击「同步余额」查询当前账号积分。「账号健康」汇总需要重新登录、已暂停和最近失败的账号，点击「查看详情」可按账号查看登录状态、暂停原因和最近异常，也能跳到对应的运行记录。账号风险暂停需要手动恢复。
+「账号健康」汇总需要重新登录、已暂停和最近失败的账号，点击「查看详情」可按账号查看登录状态、暂停原因和最近异常，也能跳到对应的运行记录。账号风险暂停需要手动恢复。
 
 「同步余额」使用选中账号的已保存会话查询微软积分。余额卡片会标明来自任务日志或在线同步及其时间。任务运行时，首页显示各正在运行的账号、阶段和已完成数。有可比的成功历史时也会显示预计剩余时间。
 
@@ -145,11 +151,17 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 ![深色主题下的总览](docs/home-dark.png)
 
+![窄窗口下的总览，侧栏缩为图标和短标签](docs/home-compact.png)
+
+*缩小窗口后，左侧仍可直接进入八个页面。*
+
 点击左下角的主题按钮，可切换浅色或深色主题。
 
-![运行记录中展开一条部分失败的任务，显示本次日志、重新登录和单独重试入口](docs/runs.png)
+![运行记录的账号、模式、触发方式和结果筛选，以及一条部分失败的任务明细](docs/runs.png)
 
-点击首页「最近运行」查看近 7 天的手动、定时和开机任务。展开一条记录可查看各账号的结果、新增积分和本次日志。对提示需登录的账号可直接点「重新登录」，对失败账号可点「单独重试」。重试会生成一条新的手动运行记录。
+*选择「全自动模式」并勾选「只看异常」后，展开记录可查看本次日志、重新登录或单独重试。*
+
+点击首页「最近运行」查看近 7 天的任务。每条记录分别显示执行模式和触发方式。比如，在全自动模式下点「开始任务」，会显示「全自动模式 · 手动启动」。展开一条记录可查看各账号的结果、新增积分和本次日志。对提示需登录的账号可直接点「重新登录」，对失败账号可点「单独重试」。重试会另建一条运行记录。
 
 运行中可展开记录查看各账号实时阶段。停止任务后，已完成账号的结果会保留。「重试失败账号」可重新运行这条记录里仍启用的失败账号。顶栏「通知」显示完成、失败、登录、更新和守护消息，可按类型选择接收，也可清空通知。
 
@@ -266,18 +278,20 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 ![首次启动窗口显示 WebView2 下载进度为 63%](docs/startup-progress.jpg)
 
+Windows 便携包已包含 Python 和 Node.js。首次启动会复用系统已有的 WebView2，缺少时会下载到软件目录。备用 Chromium 可在「参与模式」中按需下载。
+
 首次联网启动时，窗口会显示正在下载的组件和百分比。下载和配置完成后会进入面板。
 
 ![WebView2 配置失败窗口，提供重试、打开日志和 Chromium 启动](docs/startup-error.jpg)
 
-恢复联网后可点击「重试」，也可点击「打开日志」查看失败原因。遇到 WebView2 配置失败时，还能选择用 Chromium 打开面板。
+恢复联网后可点击「重试」。点击「打开日志」可查看程序目录内的 `logs/launcher.log`。遇到 WebView2 配置失败时，还能选择用 Chromium 打开面板。
 
 </details>
 
 ## 特性
 
 - **三种参与模式**：手动模式由用户完成活动，全自动模式由任务引擎执行，油猴脚本模式在 Edge 或 Chrome 的 Rewards 页面运行助手。已有定时计划在切换前会显示新模式的执行方式
-- **总览**：余额、今日新增、动作数、积分曲线、最近动作、今日配额，2.5 秒自动刷新
+- **总览**：余额、今日新增、计分动作、积分曲线和今日配额；最近运行显示执行模式、触发方式和当前进度
 - **余额同步**：在总览的余额卡片点击「同步余额」查询当前账号积分，卡片显示余额来源和更新时间
 - **任务完成提示**：任务完成后显示应用内提示，并通过 Windows 通知报告完成结果和新增积分
 - **运行记录**：查看近 7 天的任务及各账号的结果，直接打开本次日志、重新登录或单独重试失败账号

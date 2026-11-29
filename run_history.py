@@ -1059,8 +1059,8 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
             env = dict(os.environ, REWARDS_DATA_DIR=str(data), REWARDS_APP_ROOT=str(ROOT),
                        PLAYWRIGHT_BROWSERS_PATH=str(ROOT / "browser"), REWARDS_RUN_EVENTS=str(events),
                        NODE_NO_WARNINGS="1", REWARDS_RUN_ID=str(run_id))
-            if os.name == "nt" and not env.get("CONFIG_BROWSER_CHANNEL"):
-                env["CONFIG_BROWSER_CHANNEL"] = engine_browser_channel(data)
+            if os.name == "nt":
+                env["REWARDS_TASK_BROWSER"] = engine_browser_channel(data)
             node, entry, preload = node_path(ROOT), ROOT / "app/dist/index.js", ROOT / "task-data.cjs"
             missing = next((path for path in (entry, preload) if not path.is_file()), None)
             if node is None or not node.is_file():
