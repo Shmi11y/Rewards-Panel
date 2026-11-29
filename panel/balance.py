@@ -59,7 +59,7 @@ def _cookie_header(state: dict, host: str, route: str) -> str:
 
 
 def _request(host: str, route: str, cookie: str) -> tuple[int, dict]:
-    with closing(HTTPSConnection(host, timeout=5)) as connection:
+    with closing(HTTPSConnection(host, timeout=30)) as connection:
         connection.request("GET", route, headers={
         "Cookie": cookie, "Accept": "application/json", "Referer": f"https://{host}/",
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
