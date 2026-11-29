@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS runs (
     reason TEXT,
     scheduled_at INTEGER,
     schedule_kind TEXT,
+    participation_mode TEXT,
     script TEXT,
     script_ticket TEXT,
     script_deadline REAL
@@ -277,7 +278,8 @@ def _begin_write(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE runs ADD COLUMN scheduled_at INTEGER")
     if "schedule_kind" not in columns:
         conn.execute("ALTER TABLE runs ADD COLUMN schedule_kind TEXT")
-    for name, definition in {"script": "TEXT", "script_ticket": "TEXT", "script_deadline": "REAL"}.items():
+    for name, definition in {"participation_mode": "TEXT", "script": "TEXT",
+                             "script_ticket": "TEXT", "script_deadline": "REAL"}.items():
         if name not in columns:
             conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {definition}")
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS runs_scheduled_slot
@@ -388,8 +390,8 @@ def prepare_browser_open(data: Path, browser: str, *, trigger: str, run_id: int 
             return None, ""
         if run_id is None:
             run_id = conn.execute("""INSERT INTO runs(source, started_at, runner_pid, status,
-                schedule_kind, reason, finished_at, script, script_ticket, script_deadline)
-                VALUES ('manual', ?, 0, ?, 'browser_assist', ?, ?, ?, ?, ?)""",
+                schedule_kind, participation_mode, reason, finished_at, script, script_ticket, script_deadline)
+                VALUES ('manual', ?, 0, ?, 'browser_assist', 'browser', ?, ?, ?, ?, ?)""",
                 (now, status, note, None if waiting else now, metadata, ticket or None, deadline)).lastrowid
         else:
             conn.execute("""UPDATE runs SET status = ?, reason = ?, finished_at = ?, script = ?,
@@ -468,8 +470,8 @@ def claim_browser_run(data: Path, *, browser: str, trigger: str, ticket: str | N
                             script_deadline = ?, points = ?, script_ticket = NULL WHERE id = ?""", (*values, run_id))
         else:
             run_id = conn.execute("""INSERT INTO runs(source, started_at, runner_pid, schedule_kind,
-                    status, finished_at, reason, script, script_deadline, points)
-                    VALUES ('manual', ?, 0, 'browser_assist', ?, ?, ?, ?, ?, ?)""", (now, *values)).lastrowid
+                    participation_mode, status, finished_at, reason, script, script_deadline, points)
+                    VALUES ('manual', ?, 0, 'browser_assist', 'browser', ?, ?, ?, ?, ?, ?)""", (now, *values)).lastrowid
         return run_id, lease
 
 
@@ -511,17 +513,19 @@ def record_skips(data: Path, skips: list[tuple[int, str]]) -> None:
         return
     data.mkdir(parents=True, exist_ok=True)
     now = time.time()
+    mode = participation(data)
     with closing(_connect(data)) as conn, conn:
         _begin_write(conn)
         conn.executemany(
             """INSERT OR IGNORE INTO runs(source, started_at, finished_at, status, runner_pid,
-                   reason, scheduled_at, schedule_kind)
-               VALUES ('daily', ?, ?, 'skipped', 0, ?, ?, 'skipped')""",
-            [(now, now, reason, slot) for slot, reason in skips],
+                   reason, scheduled_at, schedule_kind, participation_mode)
+               VALUES ('daily', ?, ?, 'skipped', 0, ?, ?, 'skipped', ?)""",
+            [(now, now, reason, slot, mode) for slot, reason in skips],
         )
 
 
-def _claim(data: Path, source: str, scheduled_at: int | None, schedule_kind: str | None) -> int | None:
+def _claim(data: Path, source: str, scheduled_at: int | None, schedule_kind: str | None,
+           *, mode: str | None = None) -> int | None:
     data.mkdir(parents=True, exist_ok=True)
     now = time.time()
     oldest = _history_start()
@@ -540,9 +544,9 @@ def _claim(data: Path, source: str, scheduled_at: int | None, schedule_kind: str
             "DELETE FROM runs WHERE started_at < ? AND id != (SELECT MAX(id) FROM runs) RETURNING id", (oldest,)
         ).fetchall()
         cursor = conn.execute(
-            """INSERT INTO runs(source, started_at, status, runner_pid, scheduled_at, schedule_kind)
-               VALUES (?, ?, 'running', ?, ?, ?)""",
-            (source, now, os.getpid(), scheduled_at, schedule_kind),
+            """INSERT INTO runs(source, started_at, status, runner_pid, scheduled_at, schedule_kind, participation_mode)
+               VALUES (?, ?, 'running', ?, ?, ?, ?)""",
+            (source, now, os.getpid(), scheduled_at, schedule_kind, mode),
         )
         run_id = cursor.lastrowid
     for row in expired:
@@ -575,6 +579,14 @@ def _view(row: sqlite3.Row) -> dict:
     script = json.loads(row["script"]) if "script" in fields and row["script"] else None
     if script:
         script.pop("lease", None)
+    mode = row["participation_mode"] if "participation_mode" in fields else None
+    if not mode:
+        if script or status == "assisted" or ("schedule_kind" in fields and row["schedule_kind"] == "browser_assist"):
+            mode = "browser"
+        elif status == "reminded":
+            mode = "reminder"
+        elif accounts or row["engine_pid"]:
+            mode = "automatic"
     return {
         "id": row["id"], "source": row["source"], "startedAt": row["started_at"],
         "finishedAt": row["finished_at"], "status": status, "exitCode": row["exit_code"],
@@ -582,7 +594,7 @@ def _view(row: sqlite3.Row) -> dict:
         "reason": row["reason"],
         "scheduledAt": row["scheduled_at"] if "scheduled_at" in fields else None,
         "scheduleKind": row["schedule_kind"] if "schedule_kind" in fields else None,
-        "script": script,
+        "script": script, "mode": mode,
     }
 
 
@@ -1016,11 +1028,10 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
         )
         if paused or past_plan:
             return 0 if source == "boot" else BUSY_EXIT
-    participation(data)
-    run_id = _claim(data, source, scheduled_at, schedule_kind)
+    mode = participation(data)
+    run_id = _claim(data, source, scheduled_at, schedule_kind, mode=mode)
     if run_id is None:
         return BUSY_EXIT
-    mode = participation(data)
     if (os.name == "nt" and mode == "browser" and source in ("daily", "boot")
             and schedule_kind != "retry" and browser_script.state(data)["scheduled"]):
         _run_browser_schedule(data, run_id)

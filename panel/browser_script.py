@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -14,7 +15,9 @@ BING_HOME = "https://www.bing.com/"
 BROWSERS = ("msedge", "chrome", "chromium")
 TICKET_SECONDS = 120
 HEARTBEAT_SECONDS = 180
-SCRIPT_VERSION = "1.2.0"
+SCRIPT_VERSION = "1.2.1"
+RUN_PROTOCOL_VERSIONS = ("1.2.0", SCRIPT_VERSION)
+CHECK_SECONDS = 20
 HOLD_REASONS = {
     "needs_login": "微软登录已失效或尚未登录",
     "verification_required": "微软要求完成验证",
@@ -52,19 +55,27 @@ def _settings(conn: sqlite3.Connection) -> sqlite3.Row:
     return conn.execute("SELECT * FROM settings WHERE id = 1").fetchone()
 
 
+def _older_than_current(version: str) -> bool:
+    if not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){2}", version):
+        return False
+    return tuple(map(int, version.split("."))) < tuple(map(int, SCRIPT_VERSION.split(".")))
+
+
 def _public(conn: sqlite3.Connection, browser: str = "") -> dict:
     row = _settings(conn)
     now = time.time()
     connections = {
         item["browser"]: {"lastSeen": item["seen"], "connected": now - item["seen"] <= 150,
                           "scriptVersion": item["version"], "lastPage": item["page"], "manager": item["manager"],
-                          "scriptVersionOk": item["version"] == SCRIPT_VERSION}
+                          "scriptVersionOk": item["version"] in RUN_PROTOCOL_VERSIONS,
+                          "scriptUpdateAvailable": _older_than_current(item["version"])}
         for item in conn.execute("SELECT * FROM connections")
     }
     selected = connections.get(browser, {}) if browser else {}
     return {"openPage": bool(row["open_page"]), "scheduled": bool(row["scheduled"]),
             "hold": HOLD_REASONS.get(row["held"], ""), "expectedScriptVersion": SCRIPT_VERSION,
-            "simulation": bool(row["simulation"]), "connections": connections, **selected}
+            "simulation": bool(row["simulation"]), "selectedBrowser": browser,
+            "connections": connections, **selected}
 
 
 def state(data: Path, browser: str = "") -> dict:
@@ -90,7 +101,7 @@ def configure(data: Path, open_page: bool, scheduled: bool, simulation: bool, br
 
 
 def heartbeat(data: Path, version: str, page: str, browser: str, manager: str = "") -> None:
-    if browser not in BROWSERS or page not in {"www.bing.com", "rewards.bing.com"} or not version:
+    if browser not in BROWSERS or page not in {"www.bing.com", "rewards.bing.com", "cn.bing.com", "bing.com"} or not version:
         return
     with closing(_connect(data)) as conn, conn:
         conn.execute("""INSERT INTO connections (browser, version, page, seen, manager) VALUES (?, ?, ?, ?, ?)

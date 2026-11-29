@@ -257,6 +257,44 @@ def risk_acknowledged() -> bool:
         return _read_prefs().get("riskAcknowledged") is True
 
 
+def guidance_status() -> dict:
+    with _prefs_lock:
+        stored = _read_prefs()
+    return {"modeSelected": stored.get("participationSelected") is True,
+            "setupMode": stored.get("participationSetup"),
+            "scriptUpdateDismissed": stored.get("scriptUpdateDismissed")}
+
+
+def save_participation_choice(mode: str, onboarding: bool) -> dict:
+    with _prefs_lock:
+        previous = guidance_status()
+        setup = previous["setupMode"]
+        if onboarding and not previous["modeSelected"]:
+            setup = mode
+        elif setup != mode:
+            setup = None
+        save_prefs({"participationSelected": True, "participationSetup": setup})
+        return guidance_status()
+
+
+def update_guidance(body) -> dict:
+    if not isinstance(body, dict):
+        return {"ok": False, "msg": "引导设置无效"}
+    with _prefs_lock:
+        action = body.get("action")
+        if action == "complete":
+            mode = body.get("mode")
+            if not isinstance(mode, str) or mode not in run_history.PARTICIPATION_MODES:
+                return {"ok": False, "msg": "参与模式无效"}
+            if guidance_status()["setupMode"] == mode:
+                save_prefs({"participationSetup": None})
+        elif action == "dismiss-script-update" and body.get("version") == browser_script.SCRIPT_VERSION:
+            save_prefs({"scriptUpdateDismissed": browser_script.SCRIPT_VERSION})
+        else:
+            return {"ok": False, "msg": "引导设置无效"}
+        return {"ok": True, "guidance": guidance_status()}
+
+
 def set_prefs(patch: dict) -> dict:
     if not isinstance(patch, dict):
         return {"ok": False, "msg": "参数不对"}
@@ -611,6 +649,49 @@ def script_simulation_report(settings: dict, trigger: str, intent: str, schedule
             "nextRun": schedule["nextRun"] if settings["scheduled"] else None}
 
 
+def start_script_check() -> dict:
+    if not WINDOWS or run_history.participation(DATA_DIR) != "browser":
+        return {"ok": False, "msg": "请先切换到 Windows 的油猴脚本模式"}
+    channel = selected_browser_channel()
+    if channel not in ("msedge", "chrome"):
+        return {"ok": False, "reason": "browser", "msg": "请在浏览器设置中选择 Edge 或 Chrome 后再测试"}
+    with _lock:
+        check = _script_checks.get(channel)
+        if check and not check.get("version") and time.monotonic() < check["deadline"]:
+            return {"ok": True, "id": check["id"], "browser": channel}
+        check = {"id": secrets.token_urlsafe(18), "deadline": time.monotonic() + browser_script.CHECK_SECONDS}
+        _script_checks[channel] = check
+        # Keep the previous userscript's existing view-only marker on the test page.
+        url = f"{REWARDS_DASHBOARD}?rp-check={check['id']}#rp-view"
+        opened = open_selected_browser(url, browser=channel)
+        if not opened["ok"]:
+            del _script_checks[channel]
+            return {**opened, "reason": "browser"}
+        return {"ok": True, "id": check["id"], "browser": channel}
+
+
+def script_check_status(check_id: str) -> dict:
+    if not WINDOWS or run_history.participation(DATA_DIR) != "browser":
+        return {"ok": False, "msg": "油猴脚本模式已关闭"}
+    with _lock:
+        for channel, check in _script_checks.items():
+            if check["id"] != check_id:
+                continue
+            expected = browser_script.SCRIPT_VERSION
+            version = check.get("version")
+            if version:
+                return {"ok": True, "status": "connected" if version == expected else "outdated",
+                        "browser": channel, "version": version, "expected": expected}
+            if time.monotonic() < check["deadline"]:
+                return {"ok": True, "status": "waiting"}
+            last = browser_script.state(DATA_DIR, channel)
+            last_version = last.get("scriptVersion") if last.get("connected") else None
+            return {"ok": True, "status": "timeout", "browser": channel,
+                    "recentOldVersion": last_version if last_version != expected else None,
+                    "expected": expected}
+    return {"ok": False, "msg": "这次连接测试已失效，请重新打开并测试"}
+
+
 def handle_script_event(body: dict) -> dict:
     action = body.get("action")
     active = run_history.participation(DATA_DIR) == "browser"
@@ -628,15 +709,27 @@ def handle_script_event(body: dict) -> dict:
     lease = body.get("lease")
     valid_lease = isinstance(lease, str) and re.fullmatch(r"[A-Za-z0-9_-]{24}", lease)
     progress = browser_script.clean_progress(body.get("progress"))
+    if action == "check":
+        check_id = body.get("id")
+        if (not isinstance(check_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{24}", check_id)
+                or not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){2}", version)
+                or page not in ("rewards.bing.com", "www.bing.com", "cn.bing.com", "bing.com")):
+            return {"ok": False}
+        check = _script_checks.get(channel)
+        if check and check["id"] == check_id and not check.get("version") and time.monotonic() < check["deadline"]:
+            check["version"] = version
+            browser_script.heartbeat(DATA_DIR, version, page, channel, body.get("manager", ""))
+            result["confirmed"] = True
+        return result
     if action == "heartbeat":
         if not isinstance(version, str) or not isinstance(page, str):
             return {"ok": False}
         browser_script.heartbeat(DATA_DIR, version, page, channel, body.get("manager", ""))
-        if version == browser_script.SCRIPT_VERSION and valid_run_id(run_id) and valid_lease:
+        if version in browser_script.RUN_PROTOCOL_VERSIONS and valid_run_id(run_id) and valid_lease:
             result["updated"] = run_history.update_browser_run(
                 DATA_DIR, run_id, "script_running", progress, browser=channel, lease=lease)
         return result
-    if version != browser_script.SCRIPT_VERSION:
+    if version not in browser_script.RUN_PROTOCOL_VERSIONS:
         return {**result, "msg": "请重新安装当前版本的 Rewards 助手"}
 
     if action == "claim":
@@ -813,6 +906,7 @@ def _app_version() -> str:
 
 _proc: subprocess.Popen | None = None
 _lock = threading.RLock()
+_script_checks: dict[str, dict] = {}
 _cache = {"key": None, "data": None}
 _ui_state: dict = {}
 _local_close = None   # 由桌面外壳注入，用于关闭窗口
@@ -1121,6 +1215,7 @@ def build_status() -> dict:
         "accounts": accounts,
         "schedule": schedule,
         "scriptAutomation": script_automation,
+        "guidance": guidance_status(),
         "scriptRunRevision": [[run["id"], run["status"], run["script"]["lastSeen"]]
                               for run in history if run["script"]],
         "riskAcknowledged": risk_acknowledged(),
@@ -1319,6 +1414,11 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _route_get(self) -> None:
+        if match := re.fullmatch(r"/api/browser-script/check/([A-Za-z0-9_-]{24})", self.path):
+            result = script_check_status(match[1])
+            self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
         if self.path == "/api/browser/preferences":
             result = browser_preferences() if WINDOWS else {"ok": False, "msg": "浏览器设置适用于 Windows"}
             self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
@@ -1550,6 +1650,8 @@ class Handler(BaseHTTPRequestHandler):
                 with _lock:
                     result = {"ok": True, "scriptAutomation": browser_script.configure(
                         DATA_DIR, body["openPage"], body["scheduled"], body.get("simulation", False), selected_browser_channel())}
+        elif self.path == "/api/browser-script/check":
+            result = start_script_check()
         elif self.path == "/api/browser-script/open":
             with _lock:
                 result = launch_browser_assist()
@@ -1583,6 +1685,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = {"ok": True}
                 except OSError:
                     result = {"ok": False, "msg": "无法保存风险确认，请检查数据目录权限"}
+        elif self.path == "/api/guidance":
+            result = update_guidance(body)
         elif self.path == "/api/participation":
             mode = body.get("mode") if isinstance(body, dict) else None
             if mode == "automatic" and not risk_acknowledged():
@@ -1590,6 +1694,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 with _lock:
                     result = run_history.set_participation(DATA_DIR, mode)
+                    if result["ok"]:
+                        result["guidance"] = save_participation_choice(mode, body.get("onboarding") is True)
         elif match := re.fullmatch(r"/api/runs/([^/]+)/(login|retry|retry-all)", self.path):
             result = run_account_action(match[1], match[2], body)
         elif self.path == "/api/run":

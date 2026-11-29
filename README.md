@@ -4,13 +4,13 @@ Rewards 面板是基于开源项目 Microsoft-Rewards-Script 的可视化面板�
 
 Windows 版提供[三种参与模式](#三种参与模式)，可以按自己的习惯切换。
 
-## 下载 v0.1.24
+## 下载 v0.1.25
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.24/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.24/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.24/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.25/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.25/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.25/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
@@ -24,7 +24,7 @@ Python 和 Node.js 已随包提供。
 
 ## 三种参与模式
 
-在侧边栏的「参与模式」选择或切换。手动模式为推荐起点，Windows 版打开 Rewards 时默认跟随系统，也可指定 Edge、Chrome 或按需下载备用 Chromium。
+首次选择后，总览会提示当前模式的下一步。之后可在侧边栏的「参与模式」切换。手动模式为推荐起点，Windows 版打开 Rewards 时默认跟随系统，也可指定 Edge、Chrome 或按需下载备用 Chromium。
 
 以下截图使用演示账号和模拟数据。
 
@@ -46,11 +46,11 @@ Python 和 Node.js 已随包提供。
 
 启用自动启动后请保持桌面面板运行，可最小化到托盘。遇到登录失效、身份验证或计分受限时，助手会暂停并通知。到微软官网确认账号状态后，可在「参与模式」解除暂停。
 
-打开安装了脚本的浏览器资料中的 Rewards 页面，再在面板点「检查脚本连接」。这里会显示最近响应的脚本版本和页面。
+在「参与模式」点「打开并测试连接」，面板会在所选 Edge 或 Chrome 打开 Rewards，等待助手响应本次测试。测试期间不运行任务。
 
 开启「仅模拟流程」后，运行记录会列出触发方式、定时条件和将访问的页面，模拟期间不执行搜索或每日活动。还可以先点「预览模拟流程」检查配置。
 
-「检查脚本连接」分别显示 Edge 和 Chrome 上次报告的脚本版本和连接状态。升级后请通过安装教程重新导入 Rewards 助手 1.2.0。
+Edge 和 Chrome 各自显示最近报告的脚本版本和连接状态。连接测试需要 Rewards 助手 1.2.1，可通过安装教程重新导入。若所选浏览器上次连接使用旧版助手，总览会提示更新，关闭后同版本不再提醒。
 
 ![油猴模式设置展示「检查脚本连接」按钮、已连接状态和已勾选的「仅模拟流程」](docs/mode-userscript.png)
 
@@ -91,11 +91,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.24 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.24.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.25 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.25.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.24 rewards-panel:local
+   docker tag rewards-panel:0.1.25 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -159,7 +159,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 </details>
 
-油猴运行记录显示搜索进度、当前阶段、积分变化和最后响应时间。记录会标明脚本未接手、运行中断、手动暂停或风险暂停。可以从记录在当次使用的浏览器中打开 Rewards。
+运行记录支持按账号、模式、触发方式和结果筛选，也能只看异常。油猴记录显示搜索进度、当前阶段、积分变化和最后响应时间。记录会标明脚本未接手、运行中断、手动暂停或风险暂停。可以从记录在当次使用的浏览器中打开 Rewards。
 
 ### 账号管理
 

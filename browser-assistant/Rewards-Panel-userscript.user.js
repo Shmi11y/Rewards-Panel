@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Rewards 每日任务助手
 // @namespace    brh.daily.tasks
-// @version      1.2.0
+// @version      1.2.1
 // @description  自动完成 Bing Rewards 每日搜索与每日活动：热搜与联想词双词源、高斯随机间隔、分组休息、拟人浏览、积分监控、风控自动暂停、跨天重置、多标签页锁、可视化控制台。
 // @match        *://www.bing.com/*
 // @match        *://cn.bing.com/*
@@ -33,7 +33,7 @@
 (function () {
     'use strict';
     const PANEL_BRIDGE = null;
-    const SCRIPT_VERSION = '1.2.0';
+    const SCRIPT_VERSION = '1.2.1';
 
     /* ============================================================
      * 0. 基础工具
@@ -1355,6 +1355,12 @@
     async function main() {
         // 脚本自己打开的活动标签页：只静默挂载，不跑主流程
         if (/#br_act=1/.test(location.hash)) return;
+
+        const checkId = new URLSearchParams(location.search).get('rp-check');
+        if (/^[A-Za-z0-9_-]{24}$/.test(checkId || '')) {
+            await panelRequest('check', { id: checkId });
+            return;
+        }
 
         const continuedTab = location.hash.match(/^#br-tab=(t[a-z0-9]{7})$/)?.[1];
         if (continuedTab && store.get('lock', null)?.id === continuedTab) {
