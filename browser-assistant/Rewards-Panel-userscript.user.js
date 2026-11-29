@@ -548,7 +548,7 @@
         const visible = detectRisk();
         if (visible) return Promise.resolve(visible);
         return new Promise(resolve => {
-            const timer = setTimeout(() => finish('unavailable'), 7000);
+            const timer = setTimeout(() => finish('unavailable'), 25000);
             const finish = result => { clearTimeout(timer); resolve(result); };
             const check = response => {
                 const final = new URL(response.finalUrl || REWARDS_URL);
@@ -570,7 +570,7 @@
             try {
                 const url = 'https://rewards.bing.com/api/getuserinfo';
                 if (typeof GM_xmlhttpRequest === 'function') {
-                    GM_xmlhttpRequest({ method: 'GET', url, timeout: 6500, onload: check,
+                    GM_xmlhttpRequest({ method: 'GET', url, timeout: 24000, onload: check,
                         onerror: () => finish('unavailable'), ontimeout: () => finish('unavailable'),
                         headers: { Accept: 'application/json' } });
                 } else if (isRewards()) {
