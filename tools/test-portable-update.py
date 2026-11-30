@@ -71,10 +71,12 @@ def check_upgrade(previous: Path, candidate: Path) -> None:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
 
     with tempfile.TemporaryDirectory(prefix="rewards-update-") as temporary:
-        sandbox = Path(temporary)
+        # Hosted Windows runners can expose TEMP as an 8.3 path, while WMI
+        # returns the corresponding long path for installed processes.
+        sandbox = Path(temporary).resolve()
         with ZipFile(previous) as archive:
             archive.extractall(sandbox)
-        root = sandbox / "RewardsPanel"
+        root = (sandbox / "RewardsPanel").resolve()
         old_version = (root / "VERSION").read_text().strip()
         old_server = (root / "panel/server.py").read_bytes()
         assert tuple(map(int, old_version.split("."))) < tuple(map(int, new_version.split(".")))
