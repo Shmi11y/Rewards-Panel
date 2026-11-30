@@ -2,7 +2,9 @@ import http.client
 import json
 import os
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -16,6 +18,49 @@ def request(path, *, headers=None, body=None):
         return response.status, response.getheaders(), response.read()
     finally:
         connection.close()
+
+
+def windows_task_smoke(api, data, fixture, fetched):
+    assert api("/api/risk/acknowledge", {"confirmed": True})["ok"]
+    assert api("/api/participation", {"mode": "automatic"})["ok"]
+    settings = api("/api/config/batch", {"items": {"browserChannel": "chromium", "headless": True}})
+    assert settings["ok"], settings
+    email = "package-smoke@example.invalid"
+    result = api("/api/run", {"only": email})
+    assert not result["ok"] and result["help"]["page"] == "accounts", result
+    assert api("/api/runs")["runs"] == []
+    (data / "accounts.json").write_text(json.dumps({"active": email, "accounts": [{"email": email}]}), encoding="utf-8")
+
+    for previous, expected in enumerate((0, 23)):
+        # The browser visits the fixture server, then exits at login.
+        fixture.write_text(f"/?failure={previous}" if expected else "/", encoding="utf-8")
+        fetched.clear()
+        result = api("/api/run", {"only": email})
+        assert result["ok"], result
+        deadline = time.monotonic() + 50
+        while time.monotonic() < deadline:
+            runs = api("/api/runs")["runs"]
+            if len(runs) == previous + 1 and runs[0]["finishedAt"] is not None:
+                run = runs[0]
+                break
+            time.sleep(.2)
+        else:
+            raise RuntimeError(f"Packaged task did not finish: {runs}")
+        log = api(f"/api/runs/{run['id']}/log")
+        assert fetched.is_set() and run["exitCode"] == expected, (run, log)
+        assert run["engineBrowser"] == {"selected": "chromium", "resolved": "chromium", "reason": None,
+                                       "actual": ["chromium"], "failures": []}, run
+        assert [account["email"] for account in run["accounts"]] == [email], run
+        feedback = api(f"/api/feedback?run={run['id']}")
+        assert feedback["run"]["engineBrowser"] == run["engineBrowser"], feedback
+        assert email not in json.dumps(feedback), feedback
+        assert log["exitCode"] == expected, log
+        if expected:
+            assert log["firstError"] == "Error: package smoke first error", log
+            assert "Error: package smoke later error" in log["text"], log
+        else:
+            assert "Packaged browser opened the smoke page" in log["text"], log
+    print("Windows ZIP: authenticated task start, bundled Chromium, local navigation, exit code, browser history and error summary passed")
 
 
 def main():
@@ -72,6 +117,31 @@ def main():
         assert request(script_path, headers={"Host": "invalid.example"})[0] == 403
         code, _, script = request(script_path)
         assert code == 200 and b"// @version" in script
+        if "--check-windows-task" in sys.argv:
+            data = Path(token_path).parent
+            fixture = data / "smoke-target.txt"
+            fetched = threading.Event()
+
+            class TestPage(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    if self.path != fixture.read_text(encoding="utf-8"):
+                        self.send_error(404)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(b"<!doctype html><title>Rewards package smoke</title>")
+                    fetched.set()
+
+            with HTTPServer(("127.0.0.1", 0), TestPage) as listener:
+                worker = threading.Thread(target=listener.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    (data / "smoke-port.txt").write_text(str(listener.server_port), encoding="utf-8")
+                    windows_task_smoke(api, data, fixture, fetched)
+                finally:
+                    listener.shutdown()
+                    worker.join()
         return
     assert api("/api/config")["items"]["headless"] is True
     assert api("/api/prefs", {"theme": "dark"})["ok"]

@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS runs (
     participation_mode TEXT,
     script TEXT,
     script_ticket TEXT,
-    script_deadline REAL
+    script_deadline REAL,
+    engine_browser TEXT
 )
 """
 SOURCES = ("manual", "daily", "boot")
@@ -123,17 +124,41 @@ def configured_browser_channel(data: Path) -> str:
 
 
 def engine_browser_channel(data: Path, paths: dict[str, str] | None = None) -> str:
+    return engine_browser_choice(data, paths)["resolved"]
+
+
+def engine_browser_choice(data: Path, paths: dict[str, str] | None = None) -> dict:
     channel = configured_browser_channel(data)
+    selected = channel or "default"
     if os.name != "nt" or channel == "chromium":
-        return channel or "chromium"
+        return {"selected": selected, "resolved": "chromium",
+                "reason": "platform" if channel in {"msedge", "chrome"} else None}
     if paths is None:
         paths = windows_browser_paths()
     if paths.get(channel):
-        return channel
+        return {"selected": selected, "resolved": channel, "reason": None}
     default = windows_default_browser_channel()
-    if paths.get(default):
-        return default
-    return next((name for name, path in paths.items() if path), "chromium")
+    resolved = default if paths.get(default) else next((name for name, path in paths.items() if path), "chromium")
+    reason = "selected_missing" if channel else "default_unavailable" if resolved != default else None
+    return {"selected": selected, "resolved": resolved, "reason": reason}
+
+
+def bundled_browser_available(root: Path, *, headless: bool) -> bool:
+    name = "chromium-headless-shell" if headless else "chromium"
+    manifest = root / "app/node_modules/patchright-core/browsers.json"
+    try:
+        revision = next(row["revision"] for row in json.loads(manifest.read_text(encoding="utf-8"))["browsers"]
+                        if row["name"] == name)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        return False
+    if not isinstance(revision, str) or not revision.isdecimal():
+        return False
+    folder = root / "browser" / f"{name.replace('-', '_')}-{revision}"
+    if os.name == "nt":
+        relative = "chrome-headless-shell-win64/chrome-headless-shell.exe" if headless else "chrome-win64/chrome.exe"
+    else:
+        relative = "chrome-headless-shell-linux64/chrome-headless-shell" if headless else "chrome-linux64/chrome"
+    return (folder / relative).is_file()
 
 
 def _log_file(data: Path, run_id: int) -> Path:
@@ -301,7 +326,7 @@ def _begin_write(conn: sqlite3.Connection) -> None:
     if "schedule_kind" not in columns:
         conn.execute("ALTER TABLE runs ADD COLUMN schedule_kind TEXT")
     for name, definition in {"participation_mode": "TEXT", "script": "TEXT",
-                             "script_ticket": "TEXT", "script_deadline": "REAL"}.items():
+                             "script_ticket": "TEXT", "script_deadline": "REAL", "engine_browser": "TEXT"}.items():
         if name not in columns:
             conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {definition}")
     conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS runs_scheduled_slot
@@ -619,6 +644,7 @@ def _view(row: sqlite3.Row) -> dict:
         "scheduledAt": row["scheduled_at"] if "scheduled_at" in fields else None,
         "scheduleKind": row["schedule_kind"] if "schedule_kind" in fields else None,
         "script": script, "mode": mode,
+        "engineBrowser": json.loads(row["engine_browser"]) if "engine_browser" in fields and row["engine_browser"] else None,
     }
 
 
@@ -649,21 +675,40 @@ def read(data: Path, *, latest: bool = False, run_id: int | None = None) -> list
         return [_view(row) for row in rows]
 
 
+LOG_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+LOG_ERROR = re.compile(r"^(?:\[[^\]\n]+\]\s+){2}(?:\[ERROR\]|ERROR\b)"
+                       r"|^(?:(?:[A-Za-z]*Error|Error \[ERR_[A-Z_]+\]):\s|browserType\.launch:)", re.I)
+
+
+def _log_error(line: str) -> str | None:
+    text = LOG_ANSI.sub("", line).strip("\r\n")
+    return text[:4096] if LOG_ERROR.match(text) else None
+
+
 def read_log(data: Path, run: dict, daily_logs: Path) -> dict:
     path = _log_file(data, run["id"])
+    scan_error = run["status"] in {"failed", "partial", "unknown", "interrupted"}
+    first_error = None
     try:
         with path.open("rb") as stream:
+            if scan_error:
+                while chunk := stream.readline(8192):
+                    if first_error := _log_error(chunk.decode("utf-8", errors="replace")):
+                        break
+                    while chunk and not chunk.endswith(b"\n"):
+                        chunk = stream.readline(8192)
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - RUN_LOG_LIMIT))
             raw = stream.read(RUN_LOG_LIMIT)
         truncated = size > RUN_LOG_LIMIT
         if truncated and b"\n" in raw:
             raw = raw.split(b"\n", 1)[1]
-        return {"text": raw.decode("utf-8", errors="replace"), "truncated": truncated, "legacy": False}
+        return {"text": raw.decode("utf-8", errors="replace"), "truncated": truncated, "legacy": False,
+                "firstError": first_error}
     except FileNotFoundError:
         pass
 
-    result = {"text": "", "truncated": False, "legacy": True}
+    result = {"text": "", "truncated": False, "legacy": True, "firstError": None}
     if run["scheduleKind"] == "skipped" or run["finishedAt"] is None:
         return result
     start = datetime.fromtimestamp(run["startedAt"])
@@ -677,6 +722,9 @@ def read_log(data: Path, run: dict, daily_logs: Path) -> dict:
             with open_daily_log(daily_logs / f"{day.isoformat()}.log") as stream:
                 for line in stream:
                     if first <= line[:23] <= last:
+                        if scan_error and not result["firstError"]:
+                            # Daily logs can prefix the original console line with a timestamp.
+                            result["firstError"] = _log_error(line[:8192]) or _log_error(line[23:8192].lstrip())
                         if len(lines) == lines.maxlen or len(line) > 4096:
                             result["truncated"] = True
                         lines.append(line[:4096].rstrip("\r\n"))
@@ -830,6 +878,8 @@ def _read_events(events: Path) -> tuple[dict, dict, tuple[bool, bool], bool]:
                     ended, failed = True, event["failed"]
                 elif kind == "run_skipped":
                     skipped = True
+                elif kind == "browser":
+                    continue
                 else:
                     row = account(event["email"])
                     if kind == "restricted":
@@ -854,6 +904,26 @@ def _read_events(events: Path) -> tuple[dict, dict, tuple[bool, bool], bool]:
                             row["balance"] = event["balance"]
 
     return accounts, login, (ended, failed), skipped
+
+
+def _browser_results(events: Path, choice: dict) -> dict:
+    actual = set()
+    failures = set()
+    for path in events.glob("*.jsonl"):
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if event.get("type") != "browser" or event.get("channel") not in BROWSER_CHANNELS:
+                    continue
+                if event.get("launched") is True:
+                    actual.add(event["channel"])
+                elif event.get("reason") in {"missing", "dependencies", "launch_failed"}:
+                    failures.add((event["channel"], event["reason"]))
+    return {**choice, "actual": sorted(actual),
+            "failures": [{"browser": channel, "reason": reason} for channel, reason in sorted(failures)]}
 
 
 def _results(events: Path, code: int) -> tuple[str, list[dict], int | None]:
@@ -888,7 +958,7 @@ def _results(events: Path, code: int) -> tuple[str, list[dict], int | None]:
 
 
 def _finish(data: Path, run_id: int, status: str, accounts: list[dict], points: int | None,
-            code: int, reason: str | None) -> str:
+            code: int, reason: str | None, browser: dict | None = None) -> str:
     with closing(_connect(data)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT stop_requested FROM runs WHERE id = ?", (run_id,)).fetchone()
@@ -903,8 +973,9 @@ def _finish(data: Path, run_id: int, status: str, accounts: list[dict], points: 
             account.pop("loginRequiredAt", None)
         conn.execute(
             """UPDATE runs SET status = ?, finished_at = ?, accounts = ?, points = ?, exit_code = ?,
-               reason = ? WHERE id = ?""",
-            (status, finished_at, json.dumps(accounts, ensure_ascii=False), points, code, reason, run_id),
+               reason = ?, engine_browser = COALESCE(?, engine_browser) WHERE id = ?""",
+            (status, finished_at, json.dumps(accounts, ensure_ascii=False), points, code, reason,
+             json.dumps(browser) if browser is not None else None, run_id),
         )
     return status
 
@@ -1111,6 +1182,7 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
         return 0
     code, reason = 1, None
     status, accounts, points = "failed", [], None
+    browser = None
     try:
         (data / "task.pid").write_text(str(os.getpid()), encoding="utf-8")
         maintain_daily_logs(ROOT / "app" / "logs")
@@ -1120,9 +1192,12 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
             env = dict(os.environ, REWARDS_DATA_DIR=str(data), REWARDS_APP_ROOT=str(ROOT),
                        PLAYWRIGHT_BROWSERS_PATH=str(ROOT / "browser"), REWARDS_RUN_EVENTS=str(events),
                        NODE_NO_WARNINGS="1", REWARDS_RUN_ID=str(run_id))
-            if os.name == "nt":
-                browser_paths = windows_browser_paths()
-                env["REWARDS_TASK_BROWSER"] = engine_browser_channel(data, browser_paths)
+            browser_paths = windows_browser_paths() if os.name == "nt" else None
+            browser = engine_browser_choice(data, browser_paths)
+            with closing(_connect(data)) as conn, conn:
+                conn.execute("UPDATE runs SET engine_browser = ? WHERE id = ?", (json.dumps(browser), run_id))
+            if browser_paths is not None:
+                env["REWARDS_TASK_BROWSER"] = browser["resolved"]
                 env["REWARDS_TASK_BROWSER_PATHS"] = json.dumps(browser_paths)
             node, entry, preload = node_path(ROOT), ROOT / "app/dist/index.js", ROOT / "task-data.cjs"
             missing = next((path for path in (entry, preload) if not path.is_file()), None)
@@ -1174,12 +1249,16 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
                     if capture is not None:
                         capture.close()
         finally:
-            for event_file in events.glob("*.jsonl"):
-                event_file.unlink(missing_ok=True)
-            events.rmdir()
+            try:
+                if browser is not None:
+                    browser = _browser_results(events, browser)
+            finally:
+                for event_file in events.glob("*.jsonl"):
+                    event_file.unlink(missing_ok=True)
+                events.rmdir()
     except OSError:
         reason = "无法启动引擎或读取运行结果"
-    status = _finish(data, run_id, status, accounts, points, code, reason)
+    status = _finish(data, run_id, status, accounts, points, code, reason, browser)
     try:
         from panel import balance
         for account in accounts:

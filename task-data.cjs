@@ -19,23 +19,6 @@ if (isMainThread) {
             // The engine caches this configuration for both the main process and workers.
             config.browserChannel = browserChannel;
         }
-        if (process.platform === 'win32' && process.env.REWARDS_TASK_BROWSER_PATHS) {
-            const paths = JSON.parse(process.env.REWARDS_TASK_BROWSER_PATHS);
-            const { chromium } = require('./app/node_modules/patchright');
-            const launch = chromium.launch.bind(chromium);
-            // The bundled engine, including its Edge fallback, selects a channel for each launch.
-            chromium.launch = async (options = {}) => {
-                const { channel } = options;
-                if (options.executablePath || (channel !== 'chrome' && channel !== 'msedge')) {
-                    return launch(options);
-                }
-                const executablePath = paths[channel];
-                if (!executablePath) {
-                    throw new Error(`browserType.launch: Chromium distribution '${channel}' is not found`);
-                }
-                return launch({ ...options, executablePath });
-            };
-        }
         config.contintueOnBotWarning = false;
         config.sessionPath = path.resolve(dataDir, config.sessionPath);
         if (process.env.REWARDS_RETRY_ACCOUNT === '1') {
@@ -72,6 +55,28 @@ if (isMainThread) {
         // Override the exported loader used by the engine itself, including cluster workers.
         loader.loadAccounts = () => eligible;
         const emit = require('./run-events.cjs').observe(process.env.REWARDS_RUN_EVENTS, emails) ?? (() => {});
+        const paths = process.platform === 'win32' && process.env.REWARDS_TASK_BROWSER_PATHS
+            ? JSON.parse(process.env.REWARDS_TASK_BROWSER_PATHS) : null;
+        const { chromium } = require('./app/node_modules/patchright');
+        const launch = chromium.launch.bind(chromium);
+        chromium.launch = async (options = {}) => {
+            const channel = ['chrome', 'msedge'].includes(options.channel) ? options.channel : 'chromium';
+            const useSystemPath = paths && channel !== 'chromium' && !options.executablePath;
+            try {
+                if (useSystemPath && !paths[channel]) {
+                    throw new Error(`browserType.launch: Chromium distribution '${channel}' is not found`);
+                }
+                const browser = await launch(useSystemPath ? { ...options, executablePath: paths[channel] } : options);
+                emit({type: 'browser', channel, launched: true});
+                return browser;
+            } catch (error) {
+                const message = String(error?.message || '');
+                const reason = /not found|Executable doesn't exist/i.test(message) ? 'missing'
+                    : /missing dependencies/i.test(message) ? 'dependencies' : 'launch_failed';
+                emit({type: 'browser', channel, launched: false, reason});
+                throw error;
+            }
+        };
         if (cluster.isPrimary) {
             for (const email of heldEmails) emit({type: 'held', email});
             if (!eligible.length) emit({type: 'run_skipped'});

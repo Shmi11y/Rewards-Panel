@@ -7,6 +7,7 @@ on:
     paths:
       - '**.py'
       - '**.sh'
+      - '**.cjs'
       - 'launcher/**'
       - 'panel/**'
       - 'Dockerfile'
@@ -112,30 +113,7 @@ jobs:
           ./tools/build-windows.ps1 -OutputPath (Join-Path $env:GITHUB_WORKSPACE 'RewardsPanel-windows-x64-lite.zip')
       - name: Test the extracted Windows package
         shell: pwsh
-        run: |
-          $bundle = Join-Path $env:RUNNER_TEMP 'rewards-windows'
-          Expand-Archive -LiteralPath RewardsPanel-windows-x64-lite.zip -DestinationPath $bundle
-          $root = Join-Path $bundle 'RewardsPanel'
-          Push-Location (Join-Path $root 'app')
-          try {
-            & ./node.exe -e "require('./dist/browser/Browser'); require('./dist/util/Load'); require('./dist/util/SessionStore')"
-            if ($LASTEXITCODE) { throw 'Windows archive task engine could not be loaded' }
-          }
-          finally { Pop-Location }
-          $python = Join-Path $root 'runtime/python/python.exe'
-          $env:REWARDS_DATA_DIR = Join-Path $bundle 'test-data'
-          $log = Join-Path $bundle 'server.log'
-          $errors = Join-Path $bundle 'server-errors.log'
-          $arguments = '-B -X utf8 -u -c "import sys; sys.path.insert(0, ''panel''); import server; server.main()"'
-          $server = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError $errors
-          try {
-            & $python -B tools/smoke-panel.py windows (Join-Path $env:REWARDS_DATA_DIR '.api-token')
-            if ($LASTEXITCODE) { throw 'Windows portable panel smoke test failed' }
-          }
-          finally {
-            if (-not $server.HasExited) { Stop-Process -Id $server.Id }
-            Get-Content -Encoding utf8 -LiteralPath $log,$errors
-          }
+        run: ./tools/test-windows-package.ps1 -Package RewardsPanel-windows-x64-lite.zip
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
@@ -171,6 +149,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
+          name: Rewards Panel ${{ github.ref_name }}
           files: |
             dist/RewardsPanel-linux-x64.tar.gz
             dist/RewardsPanel-docker-amd64.tar.gz

@@ -1242,6 +1242,50 @@ def build_status() -> dict:
     }
 
 
+def task_preflight(only: str | list[str] | None) -> dict | None:
+    def blocked(message: str, page: str, email: str | None = None) -> dict:
+        return {"ok": False, "msg": message, "help": {"page": page, "email": email}}
+
+    if not _node_version()[0]:
+        return blocked("任务运行时 Node.js 缺失或无法启动。请重新完整解压发布包，或检查执行权限。", "about")
+    required = (ENTRY, ROOT / "task-data.cjs", HOME / "dist/browser/Browser.js",
+                HOME / "dist/util/Load.js", HOME / "dist/util/SessionStore.js",
+                HOME / "node_modules/patchright/package.json")
+    if missing := next((path for path in required if not path.is_file()), None):
+        return blocked(f"缺少任务文件 {missing.relative_to(ROOT).as_posix()}。请重新完整解压发布包。", "about")
+    try:
+        config = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError("Invalid config")
+    except (OSError, ValueError):
+        return blocked("任务配置缺失或无法读取。请核对配置文件，或导入有效的设置备份。", "settings")
+    choice = run_history.engine_browser_choice(DATA_DIR)
+    if choice["resolved"] == "chromium" and not run_history.bundled_browser_available(
+        ROOT, headless=config.get("headless") is True
+    ):
+        return blocked("备用 Chromium 缺失或不完整。" + (
+            "请选择已安装的浏览器，或下载备用 Chromium。" if WINDOWS else "请按 README 补装 Chromium。"
+        ), "participation" if WINDOWS else "about")
+
+    selected = [only] if isinstance(only, str) else only
+    try:
+        targets = [account for account in acct.load()["accounts"] if account.get("enabled", True)
+                   and (selected is None or any(email.casefold() == account["email"].casefold() for email in selected))]
+        if not targets:
+            return blocked("所选账号已移除或停用。" if selected else "没有已启用的账号。请先添加或启用账号。", "accounts")
+        available = [account for account in targets if not account_holds.get(DATA_DIR, account["email"])]
+        if not available:
+            return blocked("所选账号均已暂停。请到微软官网确认账号状态后恢复。", "accounts")
+        failures = run_history.account_login_failures(DATA_DIR)
+        if all(failures.get(account["email"].casefold(), 0) > (account.get("lastLogin") or 0)
+               for account in available):
+            return blocked("账号需要重新登录。请登录后再启动任务。", "accounts",
+                           available[0]["email"] if len(available) == 1 else None)
+    except OSError:
+        return blocked("无法读取账号配置。", "accounts")
+    return None
+
+
 def start_run(only: str | list[str] | None = None, *, retry_account: bool = False) -> dict:
     global _proc
     with _lock:
@@ -1252,6 +1296,8 @@ def start_run(only: str | list[str] | None = None, *, retry_account: bool = Fals
         # 定时守护可能已经拉起任务，避免同时跑两份抢同一个账号
         if run_state() is not None:
             return {"ok": False, "msg": "已有任务在运行（可能由定时任务启动）"}
+        if problem := task_preflight(only):
+            return problem
         _cache["key"] = None
         env = dict(os.environ)
         env["REWARDS_DATA_DIR"] = str(DATA_DIR)
@@ -1470,7 +1516,7 @@ class Handler(BaseHTTPRequestHandler):
             }
             if run:
                 result["run"] = {key: run[key] for key in
-                                 ("id", "mode", "startedAt", "source", "status", "scheduleKind", "exitCode")}
+                                 ("id", "mode", "startedAt", "source", "status", "scheduleKind", "exitCode", "engineBrowser")}
                 if run["startupHelp"]:
                     result["run"]["startupFailure"] = run["reason"]
                 if script := run["script"]:
@@ -1506,6 +1552,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     result = {"ok": True, **run_history.read_log(DATA_DIR, run, LOG_DIR)}
                     result["text"] = RE_ANSI.sub("", result["text"])
+                    result.update(exitCode=run["exitCode"], reason=run["reason"])
                 except OSError:
                     result = {"ok": False, "msg": "无法读取本次日志"}
             self._send(200 if run else 404, json.dumps(result, ensure_ascii=False).encode("utf-8"),

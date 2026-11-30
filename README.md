@@ -2,19 +2,19 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v0.1.27
+## 下载 v0.1.28
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.27/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.27/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.27/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.28/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.28/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.28/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-v0.1.27 补齐了 Windows 便携包缺失的任务引擎模块。如果旧版能打开面板，但点「开始任务」很快失败，请升级到 v0.1.27。 [从旧版覆盖升级](#从旧版覆盖升级)
+v0.1.28 新增启动前自检、实际浏览器记录和日志错误摘要，并修复深色模式下的侧栏配色。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 ![Rewards 面板总览，显示积分余额、账号健康、最近运行和定时状态](docs/home-overview.png)
 
@@ -99,11 +99,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.27 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.27.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.28 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.28.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.27 rewards-panel:local
+   docker tag rewards-panel:0.1.28 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -173,7 +173,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 </details>
 
-如果任务启动失败，展开记录可查看已识别的原因和处理建议。需要进一步排查时，可点击「查看本次日志」或「反馈此问题」。
+点击「开始任务」时，面板会检查运行环境、浏览器和可用账号。发现阻塞时会显示原因和处理入口。展开运行记录可查看所选浏览器、实际启动的浏览器及回退原因。打开「查看本次日志」可定位首条错误、查看退出码并复制错误摘要。
 
 运行记录支持按账号、模式、触发方式和结果筛选，也能只看异常。油猴记录显示搜索进度、当前阶段、积分变化和最后响应时间。记录会标明脚本未接手、运行中断、手动暂停或风险暂停。可以从记录在当次使用的浏览器中打开 Rewards。
 

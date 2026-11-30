@@ -6,9 +6,10 @@
 <title>Rewards</title>
 <style>
   :root{
-    --bg:#f3f6f5; --panel:#ffffff; --panel2:#f1f4f9; --soft:#f7f9fc; --line:#e4e8ef; --line2:#d3d9e3;
+    --bg:#f3f6fb; --panel:#ffffff; --panel2:#f1f4f9; --soft:#f7f9fc; --line:#e4e8ef; --line2:#d3d9e3;
     --text:#1b2330; --muted:#5d6878; --dim:#637385;
-    --accent:#12675b; --accent2:#24594e; --accentS:#e5f3ee; --green:#12a86a; --amber:#c98a06; --red:#dc3d3d;
+    --accent:#2459b5; --accent2:#234d96; --accentS:#dfeaff; --green:#12a86a; --amber:#c98a06; --red:#dc3d3d;
+    --sidebar-bg:#eef4ff; --balance-bg:#234d96;
     --r:14px; --sh:0 1px 2px rgba(20,30,50,.04),0 4px 16px rgba(20,30,50,.05);
   }
   *{box-sizing:border-box;margin:0;padding:0}
@@ -159,7 +160,6 @@
   .mode-choice .sub{line-height:1.55}
   .mode-choice .mode-current{color:var(--accent);font-weight:600;font-size:12px}
   #btnRun[data-mode="reminder"]{background:var(--panel);border-color:var(--line2);color:var(--text);box-shadow:none}
-  #btnRun[data-mode="browser"]{background:#5d46cf;border-color:#5d46cf}
   #taskConfig{border:0;padding:0;margin:0;min-width:0}
   #taskConfig:disabled{opacity:.6}
   .history-card+.history-card,#browserPreferenceCard,#scriptModeSetup{margin-top:18px}
@@ -204,6 +204,7 @@
   .run-startup-help .sub{margin:4px 0 8px}
   .run-points-help{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:10px 0}
   .run-log{height:auto;max-height:57vh;margin-bottom:0}
+  .run-log-error{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18vh;overflow:auto;margin:8px 0}
   #diagnosticsText{height:auto;max-height:min(490px,calc(85vh - 165px))}
   .qrow{display:flex;justify-content:space-between;font-size:13px;padding:9px 0;border-bottom:1px solid var(--line)}
   .qrow:last-child{border:none}
@@ -313,12 +314,11 @@
   html.dark{
     --bg:#0a0d13; --panel:#121722; --panel2:#182030; --soft:#0e131c; --line:#1f2735; --line2:#2a3446;
     --text:#e9eef6; --muted:#93a0b4; --dim:#93a2b6;
-    --accent:#75d8bc; --accent2:#4f9987; --accentS:#193830; --green:#34d399; --amber:#fbbf24; --red:#f87171;
+    --accent:#87b7ff; --accent2:#4269ac; --accentS:#213b62; --green:#34d399; --amber:#fbbf24; --red:#f87171;
+    --sidebar-bg:#13233b; --balance-bg:#20396a;
     --sh:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.28);
   }
   html.dark .card,html.dark .acc,html.dark .dlg{background:var(--panel)}
-  html.dark .hero>div:first-child{background:linear-gradient(135deg,var(--accent2),#4b34c9)}
-  html.dark .navitem.on{color:#a9c4ff}
   html.dark .logbox{background:#070a10}
   html.dark .mask{background:rgba(2,4,8,.6)}
   html.dark #toast{background:#1b2436;border:1px solid var(--line2)}
@@ -333,7 +333,6 @@
   .themebtn .tmoon{transform:rotate(-110deg) scale(.3);opacity:0}
   html.dark .themebtn .tsun{transform:rotate(110deg) scale(.3);opacity:0}
   html.dark .themebtn .tmoon{transform:rotate(0deg) scale(1);opacity:1}
-  html.dark .themebtn{color:#a9b6cc}
 
   .wb{position:relative}
   .wb svg{position:absolute;inset:0;margin:auto}
@@ -429,31 +428,29 @@
   ::-webkit-scrollbar-track{background:transparent}
   /* Desktop workspace */
   #app{grid-template-columns:192px minmax(0,1fr)}
-  aside{background:#172e2d;color:#f4faf7;border:0;padding:24px 12px 12px}
+  aside{background:var(--sidebar-bg);color:var(--text);padding:24px 12px 12px}
   .brand{padding:0 10px 22px}
   .brand b{font-size:19px;letter-spacing:-.025em}
   nav{gap:20px}
-  .nav-label{color:#9fb8b0;font-size:11px;padding:0 11px 5px}
-  .navitem{width:100%;color:#d5e1dc;border-radius:7px;margin:2px 0;line-height:1.4;min-height:38px}
-  .navitem:hover{background:#26423e;color:white}
-  .navitem.on,html.dark .navitem.on{color:#e6fff3;background:#33574f;box-shadow:inset 3px 0 #99e4bf}
+  .nav-label{color:var(--muted);font-size:11px;padding:0 11px 5px}
+  .navitem{width:100%;border-radius:7px;margin:2px 0;line-height:1.4;min-height:38px}
+  .navitem.on{box-shadow:inset 3px 0 var(--accent)}
   .navitem small:empty{display:none}
-  .navitem small{display:block;font-size:11px;color:#adcbc0;font-weight:400;margin-top:3px}
-  .sidefoot{border-color:#35504b;color:#c1d3cb;margin-top:18px}
-  .themebtn{background:transparent;border-color:#48605a;color:#d4e5dd}
+  .navitem small{display:block;font-size:11px;color:var(--muted);font-weight:400;margin-top:3px}
+  .sidefoot{border-color:var(--line2);color:var(--muted);margin-top:18px}
+  .themebtn{background:transparent;border-color:var(--line2);color:var(--muted)}
   header{min-height:60px;padding-block:10px}
   header .accpick{border-radius:7px}
   .content{padding:20px clamp(14px,2.2vw,34px) 38px}
   button.primary{box-shadow:none}
-  html.dark button.primary{color:#102c23}
+  html.dark button.primary{color:#101e35}
   :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  aside :focus-visible{outline-color:#99e4bf}
   .card{border-radius:12px}
   .hero{grid-template-columns:minmax(220px,1.3fr) repeat(3,minmax(0,1fr));margin-bottom:16px}
   .hero>div{border-top:0;padding:18px clamp(14px,1.6vw,24px)}
-  .hero>div:first-child,html.dark .hero>div:first-child{background:#1c4c43}
-  #syncBalance{border-color:#789c91;background:transparent;color:white}
-  #syncBalance:hover{background:#326555}
+  .hero>div:first-child{background:var(--balance-bg)}
+  #syncBalance{border-color:#ffffff80;background:transparent;color:white}
+  #syncBalance:hover{background:#ffffff20}
   .dashboard{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr);align-items:start;gap:16px}
   .dashboard-column{min-width:0;display:grid;gap:16px}
   .dashboard .card{margin:0;padding:16px 18px;min-width:0}
@@ -474,7 +471,6 @@
   #scriptAutomationOptions{display:grid;justify-items:start}
   #scriptConnectionHelp[hidden],button.sm[hidden]{display:none}
   #browserPreference{border:1px solid var(--line2);border-radius:7px;background:var(--soft);color:var(--text);font:inherit;padding:6px 9px}
-  #btnRun[data-mode="browser"]{color:white}
   .history-filter select{background:var(--soft);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;color:var(--text);font:inherit}
   .history-filters{padding-bottom:12px;border-bottom:1px solid var(--line)}
   @media(max-width:1050px){
@@ -489,7 +485,7 @@
     .brand b,.navitem>span,.nav-label,.sidefoot .sfstat{display:none}
     .navitem{flex-direction:column;gap:2px;padding:5px 0;font-size:10px}
     .navitem>span{display:block}.navitem small{display:none}
-    .nav-group+.nav-group{border-top:1px solid #35504b;padding-top:10px}
+    .nav-group+.nav-group{border-top:1px solid var(--line2);padding-top:10px}
     nav{gap:8px}
     .sidefoot{padding-inline:0}.sfrow{justify-content:center;padding:0}
     .dashboard{grid-template-columns:minmax(0,1.12fr) minmax(225px,1fr)}
@@ -1127,6 +1123,12 @@
   </div>
   <p class="sub" id="runLogMeta"></p>
   <p class="sub" id="runLogFeedback" role="status"></p>
+  <div class="run-startup-help" id="runLogError" hidden>
+    <strong>错误摘要</strong>
+    <pre class="run-log-error" id="runLogErrorText"></pre>
+    <button class="ghost sm" id="copyRunError">复制错误摘要</button>
+    <span class="sub" id="copyRunErrorStatus" role="status"></span>
+  </div>
   <pre class="logbox run-log" id="runLogText" tabindex="0" aria-label="本次运行的日志" hidden></pre>
 </dialog>
 <dialog class="run-dialog" id="diagnosticsDialog" aria-labelledby="diagnosticsTitle">
@@ -1802,7 +1804,8 @@ function renderRunHistory(target=null){
       '<button class="ghost sm" data-feedback-run="'+id+'" data-feedback-type="'+(run.status==='needs_login'?'登录问题':run.script?'油猴模式':'任务失败')+'">反馈此问题</button>';
     return '<details class="run-entry" data-run="'+id+'"'+(open?' open':'')+'><summary>'
       +runBadge(run.status)+'<span class="k">'+esc(runSummary(run))+'</span></summary><div class="run-entry-body">'
-      +note+(run.script?scriptRunDetails(run.script):'')+accounts+pointsHelp
+      +note+(run.script?scriptRunDetails(run.script):'')
+      +(run.engineBrowser?'<p class="sub">'+esc(engineBrowserLines(run.engineBrowser).join(' · '))+'</p>':'')+accounts+pointsHelp
       +(actions?'<div class="run-entry-actions">'+actions+'</div>':'')+'</div></details>';
   }).join('') || '<div class="empty">'+(filtered?'没有符合筛选条件的记录':'最近 7 天暂无运行记录')+'</div>';
   if(target!==null){
@@ -1816,10 +1819,22 @@ function renderRunHistory(target=null){
   }
 }
 
+const START_HELP_LABELS={about:'打开关于',accounts:'检查账号',settings:'打开任务设置',participation:'打开浏览器设置'};
+
+async function showStartProblem(result){
+  const {page,email}=result.help||{};
+  const label=email?'重新登录':START_HELP_LABELS[page];
+  if(!label){ toast(result.msg||'启动失败'); return; }
+  const confirmed=await dialog({title:'任务暂未启动',desc:result.msg,input:false,ok:label,cancel:'关闭'});
+  if(!confirmed) return;
+  nav(page);
+  if(email) await doLogin(email);
+}
+
 function renderStartupHelp(run){
   const help=run.startupHelp;
   const page=help.page==='participation' && STATUS?.app?.platform!=='windows'?'about':help.page;
-  const label={about:'打开关于',accounts:'检查账号',settings:'打开任务设置',participation:'打开浏览器设置'}[page];
+  const label=START_HELP_LABELS[page];
   return '<div class="run-startup-help"><strong>'+esc(run.reason)+'</strong><p class="sub">'+esc(help.text)
     +'</p><button class="ghost sm" data-startup-help-page="'+esc(page)+'">'+esc(label)+'</button></div>';
 }
@@ -1855,6 +1870,8 @@ async function showRunLog(id, summary){
   const request=++runLogRequest;
   const dialog=$('runLogDialog'), feedback=$('runLogFeedback'), output=$('runLogText');
   $('runLogMeta').textContent=summary;
+  $('runLogError').hidden=true;
+  $('copyRunErrorStatus').textContent='';
   feedback.textContent='正在读取本次日志…';
   output.hidden=true;
   output.textContent='';
@@ -1863,19 +1880,47 @@ async function showRunLog(id, summary){
     const result=await (await fetch('/api/runs/'+id+'/log',{cache:'no-store'})).json();
     if(request!==runLogRequest || !dialog.open) return;
     if(!result.ok) throw new Error(result.msg || '无法读取本次日志');
+    const code=Number.isInteger(result.exitCode)?'退出码 '+result.exitCode:'';
+    if(code) $('runLogMeta').textContent=summary+' · '+code;
+    if(result.firstError||result.reason||(code&&result.exitCode!==0)){
+      $('runLogErrorText').textContent=[code,result.reason,result.firstError].filter(Boolean).join('\n');
+      $('runLogError').hidden=false;
+    }
     if(!result.text){
       feedback.textContent='本次运行暂无可用日志。';
       return;
     }
     feedback.textContent=[result.legacy?'旧记录按运行时间从已有日志中提取。':'',
       result.truncated?'日志较长，显示末尾部分。':''].filter(Boolean).join(' ');
-    output.textContent=result.text;
+    const index=result.firstError?result.text.indexOf(result.firstError):-1;
+    const errorLine=document.createElement('mark');
+    if(index>=0){
+      errorLine.textContent=result.firstError;
+      output.replaceChildren(result.text.slice(0,index),errorLine,result.text.slice(index+result.firstError.length));
+    }else output.textContent=result.text;
     output.hidden=false;
     output.scrollTop=0;
+    if(index>=0) output.scrollTop=errorLine.getBoundingClientRect().top-output.getBoundingClientRect().top-12;
   }catch(error){
     if(request===runLogRequest && dialog.open) feedback.textContent=error.message || '无法读取本次日志';
   }
 }
+
+$('copyRunError').onclick=async()=>{
+  const summary=$('runLogErrorText');
+  const feedback=$('copyRunErrorStatus');
+  try{
+    await navigator.clipboard.writeText(summary.textContent);
+    feedback.textContent='已复制';
+  }catch{
+    const selection=window.getSelection();
+    const range=document.createRange();
+    range.selectNodeContents(summary);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    feedback.textContent=document.execCommand('copy')?'已复制':'已选中错误摘要，请按 Ctrl+C 复制。';
+  }
+};
 
 function historyFeedback(message){
   const feedback=$('runHistoryFeedback');
@@ -1929,6 +1974,7 @@ $('runHistoryList').onclick=async event=>{
       historyFeedback(action==='retry-all'?'正在启动批量重试…':'正在重试 '+email+'…');
       const result=await post(endpoint,{email});
       historyFeedback(result.ok?(action==='retry-all'?'已启动失败账号重试':'已启动单账号重试：'+email):(result.msg||'重试启动失败'));
+      if(result.help) await showStartProblem(result);
       if(result.ok) await tick();
     }
   }catch(error){
@@ -2711,6 +2757,7 @@ $('feedbackForm').onsubmit=async event=>{
         '运行结果：'+(RUN_STATUSES[run.status]||'未知'));
       if(Number.isInteger(run.exitCode)) lines.push('退出码：'+run.exitCode);
       if(run.startupFailure) lines.push('已识别的错误：'+run.startupFailure);
+      if(run.engineBrowser) lines.push(...engineBrowserLines(run.engineBrowser));
     }
     if(browserName) lines.push('本次脚本浏览器：'+browserName);
     if(context.platform==='Windows'){
@@ -3036,10 +3083,16 @@ $('btnRun').onclick=async event=>{
   if(!await confirmRisk()) return;
   BUSY=true; $('btnRun').disabled=true;
   const only = $('onlyActive').checked && STATUS && STATUS.accounts ? STATUS.accounts.active : null;
-  const d=await post('/api/run', only ? {only} : {});
-  BUSY=false;
-  toast(d.ok ? (only?'已启动（只跑当前账号）':'任务已启动') : '启动失败：'+(d.msg||''));
-  setTimeout(tick,900);
+  try{
+    const d=await post('/api/run', only ? {only} : {});
+    if(d.ok) toast(only?'已启动（只跑当前账号）':'任务已启动');
+    else await showStartProblem(d);
+  }catch{ toast('无法启动任务，请稍后再试。'); }
+  finally{
+    BUSY=false;
+    $('btnRun').disabled=false;
+    setTimeout(tick,900);
+  }
 };
 $('btnStop').onclick=async()=>{
   const d=await post('/api/stop');
@@ -3173,6 +3226,18 @@ function openParticipationDialog(){
 let browserSetup=null;
 let browserSetupBusy=false;
 const BROWSER_LABELS={default:'系统默认浏览器',msedge:'Microsoft Edge',chrome:'Google Chrome',chromium:'内置 Chromium'};
+function engineBrowserLines(browser){
+  const reasons={selected_missing:'首选浏览器未安装',default_unavailable:'系统默认浏览器无法用于任务',
+    platform:'当前平台使用内置内核',missing:'未找到程序',dependencies:'缺少系统依赖',launch_failed:'启动失败'};
+  const actual=(browser.actual||[]).map(channel=>BROWSER_LABELS[channel]).filter(Boolean);
+  const lines=['所选浏览器：'+BROWSER_LABELS[browser.selected]];
+  if(browser.resolved!==browser.selected) lines.push('计划启动：'+BROWSER_LABELS[browser.resolved]);
+  if(browser.reason) lines.push('选择原因：'+reasons[browser.reason]);
+  lines.push('实际启动：'+(actual.join('、')||(browser.actual?'未启动':'等待启动')));
+  const failures=(browser.failures||[]).map(({browser,reason})=>BROWSER_LABELS[browser]+'（'+reasons[reason]+'）');
+  if(failures.length) lines.push('启动异常：'+failures.join('、'));
+  return lines;
+}
 
 function browserFeedback(id,message){
   const feedback=$(id);
