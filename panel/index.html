@@ -98,13 +98,18 @@
   .home-guide-copy p{margin:4px 0 0}
   .home-guide-actions{display:flex;flex-wrap:wrap;gap:8px}
   .home-health{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px 16px;margin-bottom:18px;padding:12px 22px}
-  .home-health>div{display:flex;align-items:center;gap:10px;white-space:nowrap}
+  .home-health>div:first-child{display:flex;align-items:center;gap:10px}
   .home-health .sub{min-width:0}
-  .home-health .health-details[hidden]{display:none}
-  .home-health .health-details{display:block;grid-column:1/-1;white-space:normal;border-top:1px solid var(--line);padding-top:12px}
-  .health-details .health-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:10px}
-  .health-details .health-filters select{max-width:100%}
-  .health-details td{overflow-wrap:anywhere}
+  .health-details{grid-column:1/-1;border-top:1px solid var(--line);padding-top:12px}
+  .health-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+  .health-filters select{width:100%;min-width:0}
+  .health-feedback:not(:empty){margin:0 0 10px;overflow-wrap:anywhere}
+  .health-account{list-style:none;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+  .health-account:last-child{border-bottom:0}
+  .health-account-meta{display:block;margin:2px 0 9px}
+  .health-issue{display:grid;gap:5px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft)}
+  .health-issue+.health-issue{margin-top:6px}
+  .health-actions{display:flex;flex-wrap:wrap;gap:6px}
   .script-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px 16px;margin:12px 0}
   .script-details dd{margin:2px 0 0;overflow-wrap:anywhere}
   .script-report{margin:12px 0 0}
@@ -112,7 +117,6 @@
   .script-connections{margin:12px 0 0;padding-left:20px}
   .script-connections li+li{margin-top:4px}
 
-  @media(max-width:740px){.home-health{grid-template-columns:1fr}.home-health>div{justify-content:space-between}}
   .home-schedule{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px 16px;margin-bottom:18px;padding:12px 22px}
   .home-schedule [hidden]{display:none}
   .home-schedule-main,.home-schedule-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
@@ -594,19 +598,24 @@
             </div>
           </div>
           <div class="dashboard-column">
-            <div class="card home-health" id="homeHealthCard" aria-label="账号健康状态">
+            <section class="card home-health" id="homeHealthCard" aria-label="账号健康中心">
               <div><strong>账号健康</strong><span class="run-status" id="homeHealthState">读取中…</span></div>
               <span class="sub" id="homeHealthDetail">检查登录、暂停和最近失败状态</span>
               <button class="ghost sm" id="homeHealthOpen" aria-expanded="false" aria-controls="homeHealthDetails">查看详情</button>
               <div class="health-details" id="homeHealthDetails" hidden>
                 <div class="health-filters">
-                  <label>账号 <select id="healthAccount"><option value="">全部账号</option></select></label>
-                  <label class="chk"><input type="checkbox" id="healthOnlyIssues">只看异常</label>
-                  <button class="ghost sm" id="healthManageAccounts">管理账号</button>
+                  <select class="tin" id="healthAccount" aria-label="筛选异常账号"><option value="">全部异常账号</option></select>
+                  <select class="tin" id="healthIssue" aria-label="筛选异常类型">
+                    <option value="">全部异常类型</option>
+                    <option value="login">需重新登录</option>
+                    <option value="risk">风险暂停</option>
+                    <option value="failure">最近失败</option>
+                  </select>
                 </div>
+                <p class="sub health-feedback" id="healthFeedback" role="status"></p>
                 <div id="healthAccounts"></div>
               </div>
-            </div>
+            </section>
             <div class="card home-schedule" aria-label="定时计划">
               <div class="home-schedule-main">
                 <strong id="homeScheduleTitle">定时提醒</strong>
@@ -1996,27 +2005,46 @@ function openRunHistory(runId=null){
 $('pointsDetail').ontoggle=()=>{ if($('pointsDetail').open) loadDetail(); };
 $('recentRunButton').onclick=()=>openRunHistory();
 
+let healthLoginEmail=null;
+
+function healthIssues(account){
+  return {login:account.needsLogin, risk:!!account.taskHold, failure:!!account.health?.failure};
+}
+
 function renderHealthAccounts(items){
   if($('homeHealthDetails').hidden) return;
   const filter=$('healthAccount'), selected=filter.value;
-  const options='<option value="">全部账号</option>'+items.map(a=>'<option value="'+esc(a.email)+'">'+esc(a.alias||a.email)+'</option>').join('');
+  const flagged=items.filter(a=>Object.values(healthIssues(a)).some(Boolean));
+  const options='<option value="">全部异常账号</option>'+flagged.map(a=>'<option value="'+esc(a.email)+'">'+esc(a.alias||a.email)+'</option>').join('');
   if(filter.dataset.options!==options){
     filter.innerHTML=options;
     filter.dataset.options=options;
-    filter.value=items.some(a=>a.email===selected)?selected:'';
+    filter.value=flagged.some(a=>a.email===selected)?selected:'';
   }
-  const onlyIssues=$('healthOnlyIssues').checked;
-  const rows=items.filter(a=>(!filter.value||a.email===filter.value)&&(!onlyIssues||a.needsLogin||a.taskHold||a.lastFailureRun));
-  const content=rows.length ? '<div class="history-results"><table><thead><tr><th>账号</th><th>登录状态</th><th>账号暂停</th><th>最近异常</th></tr></thead><tbody>'
-    +rows.map(a=>{
-      const login=a.needsLogin?'需重新登录':a.loggedIn?'已登录':'未登录';
-      const hold=a.taskHold ? (HOLD_REASONS[a.taskHold]||HOLD_REASONS.unknown)+' · 手动恢复' : '—';
-      const failure=a.lastFailureRun ? esc((a.lastFailure?RUN_TIME.format(new Date(a.lastFailure*1000))+' · ':'')
-        +(a.lastFailureReason||RUN_STATUSES[a.lastFailureStatus]||'异常'))
-        +' <button class="ghost sm" data-health-run="'+Number(a.lastFailureRun)+'">查看记录</button>' : '—';
-      const feedback=a.needsLogin ? ' <button class="ghost sm" data-feedback-run="'+Number(a.lastFailureRun||0)+'" data-feedback-type="登录问题">反馈登录问题</button>' : '';
-      return '<tr><td>'+esc(a.alias||a.email)+(a.enabled?'':' · 已停用')+'</td><td>'+login+feedback+'</td><td>'+esc(hold)+'</td><td>'+failure+'</td></tr>';
-    }).join('')+'</tbody></table></div>' : '<p class="sub">没有符合条件的账号。</p>';
+  const issue=$('healthIssue').value;
+  const rows=flagged.filter(a=>(!filter.value||a.email===filter.value)&&(!issue||healthIssues(a)[issue]));
+  const record=id=>Number.isSafeInteger(id)&&id>0
+    ? '<button type="button" class="ghost sm" data-health-run="'+id+'">查看记录</button>' : '';
+  const issueBlock=(status,detail,actions)=>'<div class="health-issue">'+runBadge(status)
+    +(detail?'<p class="sub">'+esc(detail)+'</p>':'')
+    +(actions?'<div class="health-actions">'+actions+'</div>':'')+'</div>';
+  const content=rows.length?'<ul>'+rows.map(a=>{
+    const health=a.health||{}, failure=health.failure;
+    const loginAction=a.taskHold?'':'<button type="button" class="ghost sm" data-health-login="'+esc(a.email)+'"'
+      +(healthLoginEmail?' disabled':'')+'>'+(healthLoginEmail===a.email?'登录处理中…':'重新登录')+'</button>';
+    const feedback='<button type="button" class="ghost sm" data-feedback-run="'+Number(health.loginRun||0)
+      +'" data-feedback-type="登录问题">反馈登录问题</button>';
+    const login=a.needsLogin?issueBlock('needs_login',a.taskHold?'请先在微软官网核对风险暂停，再恢复此账号。':'',
+      loginAction+record(health.loginRun)+feedback):'';
+    const risk=a.taskHold?issueBlock('script_risk_paused',(HOLD_REASONS[a.taskHold]||HOLD_REASONS.unknown)+' · 手动恢复',
+      record(health.riskRun)) : '';
+    const failed=failure?issueBlock(failure.status,
+      [RUN_TIME.format(new Date(failure.at*1000)),failure.reason].filter(Boolean).join(' · '),record(failure.runId)):'';
+    const name=a.alias||a.email;
+    const meta=[name!==a.email?a.email:'',a.enabled?'':'已停用'].filter(Boolean).join(' · ');
+    return '<li class="health-account"><strong>'+esc(name)+'</strong><span class="sub health-account-meta">'+esc(meta)
+      +'</span>'+login+risk+failed+'</li>';
+  }).join('')+'</ul>':'<p class="sub">'+(flagged.length?'没有符合筛选条件的异常账号。':items.length?'当前没有待处理的账号异常。':'还没有添加账号。')+'</p>';
   const list=$('healthAccounts');
   if(list.dataset.content!==content){
     list.innerHTML=content;
@@ -2124,15 +2152,16 @@ function renderHome(d){
   renderHomeGuide(d);
   const log=d.log, acc=d.accounts;
   const items=acc?.items||[];
-  const loginNeeded=items.filter(item=>item.enabled&&item.needsLogin).length;
-  const held=items.filter(item=>item.enabled&&item.taskHold).length;
-  const recentFailure=items.filter(item=>item.enabled&&item.lastFailure).length;
-  const healthIssues=loginNeeded+held+recentFailure;
-  $('homeHealthState').textContent=healthIssues?'需要处理':'正常';
-  $('homeHealthState').className='run-status '+(healthIssues?'failed':'success');
-  $('homeHealthDetail').textContent=healthIssues
-    ? [loginNeeded?loginNeeded+' 个账号需重新登录':'',held?held+' 个账号已暂停':'',recentFailure?recentFailure+' 个账号最近失败':''].filter(Boolean).join(' · ')
-    : '启用账号没有待处理的登录、暂停或失败状态';
+  const flags=items.map(healthIssues);
+  const counts=flags.filter(flag=>Object.values(flag).some(Boolean)).length;
+  $('homeHealthState').textContent=counts?counts+' 个待处理':items.length?'正常':'暂无账号';
+  $('homeHealthState').className='run-status '+(counts?'failed':items.length?'success':'');
+  $('homeHealthDetail').textContent=counts
+    ? [['login','需重新登录'],['risk','风险暂停'],['failure','最近失败']].map(([key,label])=>{
+        const count=flags.filter(flag=>flag[key]).length;
+        return count?label+' '+count:'';
+      }).filter(Boolean).join(' · ')
+    : items.length?'当前没有待处理的账号异常。':'添加账号后可查看健康状态。';
   renderHealthAccounts(items);
   renderRecentRun(d.latestRun);
   renderHomeSchedule(d.schedule);
@@ -3037,9 +3066,9 @@ async function tick(){
   return false;
 }
 
-async function doLogin(email, endpoint='/api/accounts/login', feedback=toast){
+async function doLogin(email, endpoint='/api/accounts/login', feedback=toast, existingOnly=false){
   let result;
-  try{ result=await post(endpoint,{email}); }
+  try{ result=await post(endpoint,existingOnly?{email,existingOnly}:{email}); }
   catch(error){ feedback('无法打开登录窗口，请重试。'); return false; }
   if(!result.ok){ feedback(result.msg||'启动失败'); return false; }
   feedback('登录窗口已打开，请在窗口中完成登录');
@@ -3399,11 +3428,23 @@ $('homeHealthOpen').onclick=()=>{
   $('homeHealthOpen').textContent=details.hidden?'查看详情':'收起详情';
   renderHealthAccounts(STATUS?.accounts?.items||[]);
 };
-$('healthAccount').onchange=$('healthOnlyIssues').onchange=()=>renderHealthAccounts(STATUS?.accounts?.items||[]);
-$('healthManageAccounts').onclick=()=>nav('accounts');
-$('healthAccounts').onclick=event=>{
-  const button=event.target.closest('button[data-health-run]');
-  if(button) openRunHistory(Number(button.dataset.healthRun));
+$('healthAccount').onchange=$('healthIssue').onchange=()=>renderHealthAccounts(STATUS?.accounts?.items||[]);
+$('healthAccounts').onclick=async event=>{
+  const record=event.target.closest('button[data-health-run]');
+  if(record){ openRunHistory(Number(record.dataset.healthRun)); return; }
+  const button=event.target.closest('button[data-health-login]');
+  if(!button||healthLoginEmail) return;
+  const email=button.dataset.healthLogin;
+  healthLoginEmail=email;
+  $('healthFeedback').textContent='正在打开登录窗口…';
+  renderHealthAccounts(STATUS?.accounts?.items||[]);
+  try{
+    await doLogin(email,'/api/accounts/login',message=>{ $('healthFeedback').textContent=message; },true);
+  }finally{
+    healthLoginEmail=null;
+    await tick();
+    renderHealthAccounts(STATUS?.accounts?.items||[]);
+  }
 };
 $('previewScriptSimulation').onclick=async()=>{
   const button=$('previewScriptSimulation'), preview=$('scriptSimulationPreview');

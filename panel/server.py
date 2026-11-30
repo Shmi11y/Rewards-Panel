@@ -1151,12 +1151,24 @@ def build_status() -> dict:
     active_run = next((run for run in history if run["status"] == "running"), None)
     accounts = acct.summary()
     failures = {}
+    login_runs = {}
+    restriction_runs = {}
+    recent_results = {}
+    visible_runs = {run["id"] for run in history}
     for run in history:
-        for row in run["accounts"]:
-            if row["status"] in {"failed", "needs_login", "restricted", "interrupted"}:
-                failures.setdefault(row["email"].casefold(), (run, row))
+        for result in run["accounts"]:
+            key, status = result["email"].casefold(), result["status"]
+            if status in {"failed", "needs_login", "restricted", "interrupted"}:
+                failures.setdefault(key, (run, result))
+            if status == "needs_login":
+                login_runs.setdefault(key, run["id"])
+            if status == "restricted":
+                restriction_runs.setdefault((key, result.get("restriction")), run["id"])
+            if status in {"success", "failed", "interrupted"}:
+                recent_results.setdefault(key, (run, result))
     for row in accounts["items"]:
-        failure = failures.get(row["email"].casefold())
+        key = row["email"].casefold()
+        failure = failures.get(key)
         row["lastFailure"] = failure[0]["finishedAt"] if failure else None
         if failure:
             run, result = failure
@@ -1164,6 +1176,16 @@ def build_status() -> dict:
             row["lastFailureStatus"] = result["status"]
             row["lastFailureReason"] = (account_holds.REASONS.get(result.get("restriction")) or
                                         result.get("phase") or run["reason"] or "")
+        hold_run = row.pop("taskHoldRun", None)
+        if row["taskHold"] and hold_run is None:
+            hold_run = restriction_runs.get((key, row["taskHold"]))
+        recent = recent_results.get(key)
+        row["health"] = {"loginRun": login_runs.get(key) if row["needsLogin"] else None,
+                         "riskRun": hold_run if hold_run in visible_runs else None, "failure": None}
+        if recent and recent[1]["status"] != "success":
+            run, result = recent
+            row["health"]["failure"] = {"runId": run["id"], "at": run["finishedAt"] or run["startedAt"],
+                                        "status": result["status"], "reason": result.get("phase") or run["reason"]}
     with _balance_lock:
         synced = dict(_balance_jobs.get(accounts.get("active"), {}))
     try:
@@ -1723,7 +1745,17 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         result = acct.resume_task_account(email)
         elif self.path == "/api/accounts/login":
-            result = acct.start_login(str(body.get("email", "")))
+            email = body.get("email") if isinstance(body, dict) else None
+            if not isinstance(email, str):
+                result = {"ok": False, "msg": "邮箱格式不对"}
+            elif body.get("existingOnly") is True:
+                with _lock:
+                    if run_state() is not None:
+                        result = {"ok": False, "msg": "请等当前任务结束后再重新登录"}
+                    else:
+                        result = acct.start_login(email, existing_only=True)
+            else:
+                result = acct.start_login(email)
         elif self.path == "/api/accounts/update":
             result = acct.update(str(body.get("email", "")), body.get("fields") or {})
             if result.get("ok"):

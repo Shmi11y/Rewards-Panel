@@ -506,6 +506,7 @@ def summary() -> dict:
             "loggedIn": bool(upd) and not needs_login,
             "needsLogin": needs_login,
             "taskHold": hold["reason"] if hold else None,
+            "taskHoldRun": hold.get("runId") if hold and type(hold.get("runId")) is int else None,
             "sessionHours": round((now - upd) / 3600000, 1) if upd else None,
             "points": points.get(mask_of(acc["email"]), 0),
             "balance": latest.get("balance"),

@@ -2,19 +2,19 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v0.1.31
+## 下载 v0.1.32
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.31/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.31/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.31/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.32/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.32/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.32/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-v0.1.31 修正任务结束后仍显示运行中的问题。定时、开机和补跑加入启动自检，重复失败通知显示次数和最新记录。 [从旧版覆盖升级](#从旧版覆盖升级)
+v0.1.32 完善总览的账号健康中心，可筛选异常账号、直接重新登录或打开对应运行记录。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 ![Rewards 面板总览，显示积分余额、账号健康、最近运行和定时状态](docs/home-overview.png)
 
@@ -99,11 +99,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.31 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.31.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.32 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.32.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.31 rewards-panel:local
+   docker tag rewards-panel:0.1.32 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -132,7 +132,11 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 侧栏分为「工作台」「配置」「维护」三组。在「工作台」查看总览、账号和运行记录，在「配置」修改模式、任务和定时，在「维护」查看日志、版本和更新。
 
-「账号健康」汇总需要重新登录、已暂停和最近失败的账号，点击「查看详情」可按账号查看登录状态、暂停原因和最近异常，也能跳到对应的运行记录。账号风险暂停需要手动恢复。
+总览的「账号健康」集中显示需重新登录、风险暂停和最近失败的账号。展开详情后可按账号和异常类型筛选。
+
+![账号健康中心展开，显示异常筛选、重新登录、风险暂停原因和运行记录入口](docs/home-account-health.png)
+
+点击「重新登录」可为该账号打开登录窗口，成功后会自动清除登录提示。风险暂停需先在微软官网核对，再在账号页手动恢复。点击「查看记录」会打开该异常对应的运行记录，账号后续任务成功后，旧失败仍可在运行记录里查看。
 
 「同步余额」使用选中账号的已保存会话查询微软积分。余额卡片会标明来自任务日志或在线同步及其时间。任务运行时，首页显示各正在运行的账号、阶段和已完成数。有可比的成功历史时也会显示预计剩余时间。
 
@@ -301,7 +305,7 @@ Windows 便携包已包含 Python 和 Node.js。首次启动会复用系统已�
 - **运行记录**：查看近 7 天的任务及各账号的结果，直接打开本次日志、重新登录或单独重试失败账号
 - **浏览器辅助记录**：油猴脚本接手、完成、停止或因验证暂停时，运行记录会更新实际状态和脚本结果摘要
 - **油猴模拟流程**：只记录页面启动和脚本进度，不执行搜索，适合首次熟悉油猴模式
-- **账号健康**：总览可按账号筛选登录异常、风险暂停及最近失败，并打开对应运行记录
+- **账号健康**：在总览筛选登录异常、风险暂停和最近失败，直接重新登录或查看对应运行记录。
 - **Windows 异常提醒**：任务失败或账号需要重新登录时发出通知，点击通知可直达对应运行记录
 - **更新下载与设置备份**：查看更新摘要、下载并校验新版 ZIP，以及导入或导出任务设置、定时计划和界面偏好
 - **脱敏诊断报告**：预览并保存版本、启动日志节选和最近一次失败摘要
