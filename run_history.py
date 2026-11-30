@@ -5,6 +5,7 @@ import argparse
 import ctypes
 import errno
 import gzip
+import hashlib
 import json
 import os
 import signal
@@ -17,6 +18,7 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -62,26 +64,37 @@ CREATE TABLE account_login_failures (
 ACCOUNT_FAILURES = {"failed", "needs_login", "skipped", "restricted"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BUSY_EXIT = 75
+PREFLIGHT_EXIT = 78
 RUN_LOG_LIMIT = 512 * 1024
 FAILURE_OUTPUT_LIMIT = 32 * 1024
 NOTIFICATION_LIMIT = 200
+NOTICE_GROUP_WINDOW = 7 * 24 * 60 * 60
 MAX_PAUSE_TIMESTAMP = 32_503_680_000
 BROWSER_CHANNELS = ("msedge", "chrome", "chromium")
+TASK_ENGINE_FILES = ("app/dist/index.js", "task-data.cjs", "app/dist/browser/Browser.js",
+                     "app/dist/util/Load.js", "app/dist/util/SessionStore.js",
+                     "app/node_modules/patchright/package.json")
+START_NETWORK_ERROR = "启动阶段网络连接异常"
+INTERRUPTED_REASON = "任务进程已异常退出"
 START_FAILURE_HELP = {
+    **{f"缺少 {path}": ("请重新完整解压对应平台的发布包。", "about") for path in TASK_ENGINE_FILES},
     "缺少 Node.js": ("在「关于」运行自检。Windows 可重新完整解压便携包，Linux 请检查 Node.js 是否已安装。", "about"),
     "缺少 app/node.exe": ("在「关于」运行自检，并重新完整解压便携包。", "about"),
-    "缺少 app/dist/index.js": ("从发布页重新下载并完整解压对应平台的安装包。", "about"),
-    "缺少 task-data.cjs": ("从发布页重新下载并完整解压对应平台的安装包。", "about"),
     "任务引擎依赖缺失": ("重新完整解压发布包。若从源码运行，请按 README 安装和构建依赖。", "about"),
     "任务配置文件缺失": ("检查数据目录中的 config.json。可重新打开面板初始化配置，再到「任务设置」核对。", "settings"),
-    "任务配置文件格式无效": ("检查 config.json 是否为有效的 JSON，或从面板导入一份有效的设置备份。", "about"),
+    "任务配置文件格式无效": ("检查 config.json 是否为有效的 JSON，或从面板导入一份有效的设置备份。", "settings"),
     "没有可供引擎读取的账号": ("在「账号」检查是否已添加并启用至少一个账号。", "accounts"),
+    "没有已启用的任务账号": ("请添加或启用账号。按分组运行时，请检查该分组是否有启用的账号。", "accounts"),
+    "任务账号需要重新登录": ("请重新登录后再次运行。", "accounts"),
+    "任务账号均已暂停": ("请到微软官网确认账号状态后手动恢复。", "accounts"),
+    "无法读取账号配置": ("请在「账号」检查账号配置或数据目录权限。", "accounts"),
     "未找到 Google Chrome": ("安装 Google Chrome，或选择已安装的浏览器后再试。", "participation"),
     "未找到 Microsoft Edge": ("安装 Microsoft Edge，或选择已安装的浏览器后再试。", "participation"),
     "浏览器内核未安装或不完整": ("Windows 可在「参与模式」下载备用 Chromium。Linux 或 Docker 请按 README 核对安装步骤。", "participation"),
     "浏览器缺少系统依赖": ("在 Linux 上按 README 补装 Chromium 系统依赖。若使用 Docker，请检查镜像是否完整。", "about"),
     "系统拒绝启动 Node.js": ("检查程序目录的执行权限，以及系统安全软件是否拦截了 Node.js。", "about"),
     "Node.js 无法在此系统上启动": ("确认安装包与系统架构匹配，并重新完整解压程序。", "about"),
+    "任务运行时 Node.js 无法启动": ("请检查运行时安装和执行权限。", "about"),
 }
 
 
@@ -173,24 +186,55 @@ def _notices(data: Path) -> sqlite3.Connection:
     data.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(data / "notices.sqlite3", timeout=5)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("""CREATE TABLE IF NOT EXISTS notices (
         id INTEGER PRIMARY KEY, event TEXT UNIQUE, category TEXT NOT NULL, runId INTEGER,
-        title TEXT NOT NULL, message TEXT NOT NULL, createdAt REAL NOT NULL, read INTEGER NOT NULL DEFAULT 0
+        title TEXT NOT NULL, message TEXT NOT NULL, createdAt REAL NOT NULL, read INTEGER NOT NULL DEFAULT 0,
+        fingerprint TEXT, count INTEGER NOT NULL DEFAULT 1
     )""")
+    additions = {"fingerprint": "TEXT", "count": "INTEGER NOT NULL DEFAULT 1"}
+    if additions.keys() - {row["name"] for row in conn.execute("PRAGMA table_info(notices)")}:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(notices)")}
+            for name, definition in additions.items():
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE notices ADD COLUMN {name} {definition}")
     conn.execute("CREATE TABLE IF NOT EXISTS muted (category TEXT PRIMARY KEY)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS merged_notice_events (
+        event TEXT PRIMARY KEY, noticeId INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS merged_notice_id ON merged_notice_events(noticeId)")
     return conn
 
 
 def record_notice(data: Path, category: str, title: str, message: str, *,
-                  run_id: int | None = None, event: str | None = None) -> bool:
-    """Return whether Windows delivery is enabled for a newly recorded event."""
+                  run_id: int | None = None, event: str | None = None, fingerprint: str | None = None) -> bool:
+    """Record a notice and suppress repeated actionable failures in the banner."""
     try:
         with closing(_notices(data)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            if event and conn.execute("SELECT 1 FROM notices WHERE event = ? UNION ALL "
+                                      "SELECT 1 FROM merged_notice_events WHERE event = ?", (event, event)).fetchone():
+                return False
+            if fingerprint and run_id is not None and event:
+                existing = conn.execute(
+                    "SELECT id FROM notices WHERE category = ? AND fingerprint = ? AND createdAt >= ? "
+                    "ORDER BY createdAt DESC, id DESC LIMIT 1", (category, fingerprint, now - NOTICE_GROUP_WINDOW),
+                ).fetchone()
+                if existing:
+                    conn.execute(
+                        "UPDATE notices SET runId = ?, message = ?, createdAt = ?, count = count + 1, read = 0 WHERE id = ?",
+                        (run_id, message, now, existing["id"]),
+                    )
+                    conn.execute("INSERT INTO merged_notice_events VALUES (?, ?)", (event, existing["id"]))
+                    return False
             result = conn.execute(
-                "INSERT OR IGNORE INTO notices(event, category, runId, title, message, createdAt) VALUES(?,?,?,?,?,?)",
-                (event, category, run_id, title, message, time.time()),
+                "INSERT INTO notices(event, category, runId, title, message, createdAt, fingerprint) VALUES(?,?,?,?,?,?,?)",
+                (event, category, run_id, title, message, now, fingerprint),
             )
-            conn.execute("DELETE FROM notices WHERE id NOT IN (SELECT id FROM notices ORDER BY id DESC LIMIT ?)",
+            conn.execute("DELETE FROM notices WHERE id NOT IN (SELECT id FROM notices ORDER BY createdAt DESC, id DESC LIMIT ?)",
                          (NOTIFICATION_LIMIT,))
             return bool(result.rowcount) and conn.execute(
                 "SELECT 1 FROM muted WHERE category = ?", (category,),
@@ -204,7 +248,7 @@ def read_notifications(data: Path) -> dict:
         return {"notifications": [], "muted": [], "unread": 0}
     with closing(_notices(data)) as conn:
         rows = [dict(row) for row in conn.execute(
-            "SELECT id, category, runId, title, message, createdAt, read FROM notices ORDER BY id DESC")]
+            "SELECT id, category, runId, title, message, createdAt, read, count FROM notices ORDER BY createdAt DESC, id DESC")]
         muted = [row[0] for row in conn.execute("SELECT category FROM muted")]
     return {"notifications": rows, "muted": muted,
             "unread": sum(not row["read"] and row["category"] not in muted for row in rows)}
@@ -227,7 +271,7 @@ def change_notifications(data: Path, action: str, muted=None) -> dict:
 
 
 def progress(data: Path, run: dict, history: list[dict]) -> dict:
-    rows, _, _, _ = _read_events(data / "run-events" / str(run["id"]))
+    rows, _, _, _, _ = _read_events(data / "run-events" / str(run["id"]))
     accounts = list(rows.values())
     elapsed = max(0, round(time.time() - run["startedAt"]))
     completed = sum(row["status"] not in {"started", "pending"} for row in accounts)
@@ -248,6 +292,71 @@ def node_path(root: Path) -> Path | None:
         return root / "app" / "node.exe"
     node = shutil.which("node")
     return Path(node) if node else None
+
+
+def node_version(node: Path | None) -> tuple[bool, str]:
+    if node is None or not node.is_file():
+        return False, "缺少 Node.js"
+    try:
+        result = subprocess.run([str(node), "-v"], capture_output=True, timeout=10, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, str(error)[:80]
+    detail = (result.stdout or result.stderr).decode("utf-8", errors="replace").strip()
+    return result.returncode == 0, detail or "无输出"
+
+
+def task_preflight(root: Path, data: Path, only: list[str] | None,
+                   load_accounts: Callable[[], dict]) -> tuple[str, list[dict]] | None:
+    node = node_path(root)
+    if node is None or not node.is_file():
+        return "缺少 Node.js", []
+    if not node_version(node)[0]:
+        return "任务运行时 Node.js 无法启动", []
+    if missing := next((path for path in TASK_ENGINE_FILES if not (root / path).is_file()), None):
+        return f"缺少 {missing}", []
+    try:
+        config = json.loads((data / "config.json").read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError("Invalid config")
+    except FileNotFoundError:
+        return "任务配置文件缺失", []
+    except (OSError, ValueError):
+        return "任务配置文件格式无效", []
+    if engine_browser_choice(data)["resolved"] == "chromium" and not bundled_browser_available(
+        root, headless=config.get("headless") is True
+    ):
+        return "浏览器内核未安装或不完整", []
+
+    selected = {email.casefold() for email in only} if only is not None else None
+    try:
+        targets = [row for row in load_accounts()["accounts"] if row.get("enabled", True)
+                   and isinstance(row.get("email"), str) and row["email"]
+                   and (selected is None or row["email"].casefold() in selected)]
+        if not targets:
+            return "没有已启用的任务账号", []
+        available = []
+        held = []
+        for row in targets:
+            email = row["email"]
+            if hold := account_holds.get(data, email):
+                held.append({"email": email, "status": "held", "restriction": hold["reason"], "points": None})
+            else:
+                available.append(row)
+        if not available:
+            return "任务账号均已暂停", held
+        failures = account_login_failures(data)
+        needs_login = []
+        for row in available:
+            last_login = row.get("lastLogin")
+            failed_at = failures.get(row["email"].casefold(), 0)
+            if failed_at > (last_login if type(last_login) is int else 0):
+                needs_login.append({"email": row["email"], "status": "needs_login", "points": None,
+                                    "loginRequiredAt": failed_at})
+        if len(needs_login) == len(available):
+            return "任务账号需要重新登录", needs_login
+    except OSError:
+        return "无法读取账号配置", []
+    return None
 
 
 def process_alive(pid: int) -> bool:
@@ -282,6 +391,36 @@ def _connect(data: Path) -> sqlite3.Connection:
     return conn
 
 
+def _run_pid(row: sqlite3.Row) -> int:
+    return next((pid for pid in (row["runner_pid"], row["engine_pid"]) if process_alive(pid)), 0)
+
+
+def _active_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM runs WHERE status = 'running'").fetchone()
+
+
+def _settle_interrupted(conn: sqlite3.Connection, row: sqlite3.Row, now: float) -> None:
+    stopped = bool(row["stop_requested"])
+    conn.execute("UPDATE runs SET status = ?, finished_at = ?, reason = ? WHERE id = ? AND status = 'running'",
+                 ("stopped" if stopped else "interrupted", now, None if stopped else INTERRUPTED_REASON, row["id"]))
+
+
+def active_task_pid(data: Path, *, legacy_only: bool = False) -> int:
+    try:
+        pid = int((data / "task.pid").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pid = 0
+    if (data / "runs.sqlite3").is_file():
+        with closing(_connect(data)) as conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'runs'").fetchone():
+                if not legacy_only and (row := _active_run(conn)) and (active_pid := _run_pid(row)):
+                    return active_pid
+                if pid and conn.execute("SELECT 1 FROM runs WHERE runner_pid = ? OR engine_pid = ?", (pid, pid)).fetchone():
+                    return 0
+    # Older runners may write task.pid without creating a history record.
+    return pid if process_alive(pid) else 0
+
+
 def participation(data: Path) -> str:
     """Return the saved mode, defaulting to reminders until automation is explicitly selected."""
     data.mkdir(parents=True, exist_ok=True)
@@ -310,8 +449,8 @@ def set_participation(data: Path, mode) -> dict:
         _expire_browser_runs(conn, time.time())
         if conn.execute("SELECT 1 FROM runs WHERE status = 'script_running'").fetchone():
             return {"ok": False, "msg": "请先在 Rewards 助手中暂停或停止当前任务"}
-        active = conn.execute("SELECT runner_pid FROM runs WHERE status = 'running'").fetchone()
-        if active and process_alive(active[0]):
+        active = _active_run(conn)
+        if active and _run_pid(active):
             return {"ok": False, "msg": "请等待当前任务结束，或先停止任务"}
         conn.execute("UPDATE participation SET mode = ? WHERE id = 1", (mode,))
     return {"ok": True, "participation": mode}
@@ -394,16 +533,25 @@ def processed_slots(data: Path, since: int) -> set[int]:
         return {row[0] for row in rows}
 
 
-def scheduled_run_finished(data: Path, slot: int) -> bool:
+def scheduled_retry_state(data: Path, slot: int) -> str:
     if not (data / "runs.sqlite3").is_file():
-        return False
+        return "retry"
     with closing(_connect(data)) as conn:
         if not any(row["name"] == "scheduled_at" for row in conn.execute("PRAGMA table_info(runs)")):
-            return False
-        return conn.execute(
-            "SELECT 1 FROM runs WHERE scheduled_at = ? AND status IN ('success', 'skipped', 'reminded')",
-            (slot,),
-        ).fetchone() is not None
+            return "retry"
+        row = conn.execute("SELECT * FROM runs WHERE scheduled_at = ? ORDER BY id DESC LIMIT 1", (slot,)).fetchone()
+    if not row:
+        return "retry"
+    if row["status"] == "running" and _run_pid(row):
+        return "running"
+    if row["stop_requested"] or row["exit_code"] == PREFLIGHT_EXIT:
+        return "done"
+    if row["status"] == "failed" and row["reason"] == START_NETWORK_ERROR:
+        return "retry"
+    if (row["status"] in {"running", "interrupted", "failed"} and not row["engine_pid"]
+            and row["reason"] not in START_FAILURE_HELP):
+        return "retry"
+    return "done"
 
 
 def _expire_browser_runs(conn: sqlite3.Connection, now: float) -> None:
@@ -582,11 +730,11 @@ def _claim(data: Path, source: str, scheduled_at: int | None, schedule_kind: str
             "SELECT 1 FROM runs WHERE scheduled_at = ? AND schedule_kind != 'retry'", (scheduled_at,)
         ).fetchone():
             return None
-        active = conn.execute("SELECT id, runner_pid FROM runs WHERE status = 'running'").fetchone()
+        active = _active_run(conn)
         if active:
-            if process_alive(active["runner_pid"]):
+            if _run_pid(active):
                 return None
-            conn.execute("UPDATE runs SET status = 'interrupted', finished_at = ? WHERE id = ?", (now, active["id"]))
+            _settle_interrupted(conn, active, now)
         expired = conn.execute(
             "DELETE FROM runs WHERE started_at < ? AND id != (SELECT MAX(id) FROM runs) RETURNING id", (oldest,)
         ).fetchall()
@@ -618,8 +766,8 @@ def _points_outcome(status: str, points: int | None, accounts: list[dict]) -> st
 
 def _view(row: sqlite3.Row) -> dict:
     status = row["status"]
-    if status == "running" and not process_alive(row["runner_pid"]):
-        status = "interrupted"
+    if status == "running" and not _run_pid(row):
+        status = "stopped" if row["stop_requested"] else "interrupted"
     fields = row.keys()
     accounts = json.loads(row["accounts"])
     points = row["points"]
@@ -660,6 +808,10 @@ def read(data: Path, *, latest: bool = False, run_id: int | None = None) -> list
             return []
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
         now = time.time()
+        active = _active_run(conn)
+        if active and not _run_pid(active):
+            with conn:
+                _settle_interrupted(conn, active, now)
         if "script_deadline" in columns and conn.execute(
             "SELECT 1 FROM runs WHERE script_deadline <= ? AND status IN ('script_waiting','script_running')", (now,)
         ).fetchone():
@@ -686,6 +838,8 @@ def _log_error(line: str) -> str | None:
 
 
 def read_log(data: Path, run: dict, daily_logs: Path) -> dict:
+    if run["exitCode"] == PREFLIGHT_EXIT and run["reason"] in START_FAILURE_HELP:
+        return {"text": "", "truncated": False, "legacy": False, "firstError": None}
     path = _log_file(data, run["id"])
     scan_error = run["status"] in {"failed", "partial", "unknown", "interrupted"}
     first_error = None
@@ -840,8 +994,8 @@ def request_stop(data: Path) -> dict | None:
         conn.execute("BEGIN IMMEDIATE")
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'runs'").fetchone():
             return None
-        row = conn.execute("SELECT * FROM runs WHERE status = 'running'").fetchone()
-        if not row or not process_alive(row["runner_pid"]):
+        row = _active_run(conn)
+        if not row or not _run_pid(row):
             return None
         conn.execute("UPDATE runs SET stop_requested = 1 WHERE id = ?", (row["id"],))
     if row["engine_pid"] and not stop_engine(row["engine_pid"]):
@@ -851,10 +1005,10 @@ def request_stop(data: Path) -> dict | None:
     return {"ok": True, "stopped": row["engine_pid"] or row["runner_pid"]}
 
 
-def _read_events(events: Path) -> tuple[dict, dict, tuple[bool, bool], bool]:
+def _read_events(events: Path) -> tuple[dict, dict, tuple[bool, bool], bool, bool]:
     accounts: dict[str, dict] = {}
     login: dict[str, int | None] = {}
-    ended = failed = skipped = False
+    ended = failed = skipped = work_started = False
 
     def account(email: str) -> dict:
         return accounts.setdefault(email.casefold(), {"email": email, "status": "pending", "points": None})
@@ -896,14 +1050,16 @@ def _read_events(events: Path) -> tuple[dict, dict, tuple[bool, bool], bool]:
                         row["status"] = "started"
                     elif kind == "phase":
                         row["phase"] = event["phase"]
+                        work_started |= event["phase"] != "验证登录"
                     else:
                         row["status"] = "failed" if kind == "partial" else kind
+                        work_started |= kind in {"success", "partial"}
                         if event.get("points") is not None:
                             row["points"] = event["points"]
                         if type(event.get("balance")) is int:
                             row["balance"] = event["balance"]
 
-    return accounts, login, (ended, failed), skipped
+    return accounts, login, (ended, failed), skipped, work_started
 
 
 def _browser_results(events: Path, choice: dict) -> dict:
@@ -926,8 +1082,8 @@ def _browser_results(events: Path, choice: dict) -> dict:
             "failures": [{"browser": channel, "reason": reason} for channel, reason in sorted(failures)]}
 
 
-def _results(events: Path, code: int) -> tuple[str, list[dict], int | None]:
-    accounts, login, (ended, failed), skipped = _read_events(events)
+def _results(events: Path, code: int) -> tuple[str, list[dict], int | None, bool]:
+    accounts, login, (ended, failed), skipped, work_started = _read_events(events)
     for key, row in accounts.items():
         row.pop("phase", None)
         if row["status"] in {"restricted", "held"}:
@@ -954,7 +1110,7 @@ def _results(events: Path, code: int) -> tuple[str, list[dict], int | None]:
         status = "success"
     else:
         status = "unknown"
-    return status, rows, sum(points) if points else None
+    return status, rows, sum(points) if points else None, work_started
 
 
 def _finish(data: Path, run_id: int, status: str, accounts: list[dict], points: int | None,
@@ -981,7 +1137,7 @@ def _finish(data: Path, run_id: int, status: str, accounts: list[dict], points: 
 
 
 def _notify(data: Path, run_id: int, source: str, status: str, accounts: list[dict],
-            points: int | None = None) -> None:
+            points: int | None = None, *, reason: str | None = None, error_signature: str | None = None) -> None:
     if status not in {"success", "failed", "partial"}:
         return
     if any(row["status"] == "restricted" for row in accounts) and not any(
@@ -1006,14 +1162,23 @@ def _notify(data: Path, run_id: int, source: str, status: str, accounts: list[di
             result += "，未取得完整计分结果"
     else:
         title = "Rewards 需要重新登录" if login_count else "Rewards 运行失败"
-        result = f"{login_count} 个账号需要重新登录" if login_count else ("部分账号未完成" if status == "partial" else "运行未完成")
+        result = reason if reason in START_FAILURE_HELP or reason == START_NETWORK_ERROR else None
+        if not result:
+            result = f"{login_count} 个账号需要重新登录" if login_count else ("部分账号未完成" if status == "partial" else "运行未完成")
     message = f"{source_label}：{result}。点击查看本次运行记录。"
     category = "login" if login_count else "success" if status == "success" else "failed"
-    _send_notice(data, run_id, category, title, message, f"run:{run_id}")
+    affected = sorted((row["email"].casefold(), row["status"], row.get("restriction") or "")
+                      for row in accounts if row["status"] not in {"success", "skipped"})
+    issue = reason if reason in START_FAILURE_HELP or reason == START_NETWORK_ERROR else error_signature
+    if not issue and login_count and all(state == "needs_login" for _, state, _ in affected):
+        issue = "needs_login"
+    fingerprint = hashlib.sha256(json.dumps([issue, affected]).encode()).hexdigest() if issue else None
+    _send_notice(data, run_id, category, title, message, f"run:{run_id}", fingerprint=fingerprint)
 
 
-def _send_notice(data: Path, run_id: int | None, category: str, title: str, message: str, event: str) -> None:
-    if not record_notice(data, category, title, message, run_id=run_id, event=event):
+def _send_notice(data: Path, run_id: int | None, category: str, title: str, message: str, event: str,
+                 *, fingerprint: str | None = None) -> None:
+    if not record_notice(data, category, title, message, run_id=run_id, event=event, fingerprint=fingerprint):
         return
     if os.name != "nt":
         return
@@ -1068,7 +1233,7 @@ def _capture_output(source, destination) -> bytes:
     return bytes(tail)
 
 
-def _engine_failure(output: bytes, *, before_accounts: bool) -> str | None:
+def _engine_failure(output: bytes, *, before_accounts: bool, work_started: bool) -> str | None:
     text = output.decode("utf-8", errors="replace")
     text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
     if match := re.search(r"\bbrowserType\.launch(?:PersistentContext)?: Chromium distribution '(chrome|msedge)' is not found\b", text):
@@ -1090,6 +1255,12 @@ def _engine_failure(output: bytes, *, before_accounts: bool) -> str | None:
             return "没有可供引擎读取的账号"
         if re.search(r"(?m)^Error: Cannot find module ['\"]", text):
             return "任务引擎依赖缺失"
+    if not work_started and any(
+        re.search(r"\b(?:ETIMEDOUT|ECONNRESET|EAI_AGAIN|ERR_(?:CONNECTION_RESET|CONNECTION_TIMED_OUT|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED))\b"
+                  r"|\bpage\.goto\b.*\b(?:Timeout|timed out)\b", line, re.I)
+        for line in text.splitlines() if LOG_ERROR.match(line)
+    ):
+        return START_NETWORK_ERROR
     return None
 
 
@@ -1180,9 +1351,26 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
             _send_notice(data, run_id, "reminder", "Microsoft Rewards 提醒",
                          f"{label}。点击打开微软 Rewards。", f"reminder:{run_id}")
         return 0
+
+    from panel import accounts as account_store
+    try:
+        only = json.loads(os.environ.get("REWARDS_SELECTED_ACCOUNTS", "null"))
+        if only is not None and (not isinstance(only, list) or not all(isinstance(email, str) for email in only)):
+            raise ValueError("Invalid account selection")
+    except ValueError:
+        problem = ("无法读取账号配置", [])
+    else:
+        problem = task_preflight(ROOT, data, only, lambda: account_store.load(data, read_only=True))
+    if problem:
+        reason, accounts = problem
+        status = _finish(data, run_id, "failed", accounts, None, PREFLIGHT_EXIT, reason)
+        _notify(data, run_id, source, status, accounts, reason=reason)
+        return PREFLIGHT_EXIT
+
     code, reason = 1, None
     status, accounts, points = "failed", [], None
     browser = None
+    error_signature = None
     try:
         (data / "task.pid").write_text(str(os.getpid()), encoding="utf-8")
         maintain_daily_logs(ROOT / "app" / "logs")
@@ -1239,10 +1427,15 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
                             finally:
                                 done.set()
                                 watcher.join()
-                        status, accounts, points = _results(events, code)
+                        status, accounts, points, work_started = _results(events, code)
                         before_accounts = all(row["status"] == "not_run" for row in accounts)
                         if status == "failed" and not any(row["status"] in {"needs_login", "restricted"} for row in accounts):
-                            reason = _engine_failure(output, before_accounts=before_accounts)
+                            reason = _engine_failure(output, before_accounts=before_accounts, work_started=work_started)
+                        if status in {"failed", "partial"}:
+                            first_error = next((error for line in output.decode("utf-8", errors="replace").splitlines()
+                                                if (error := _log_error(line))), None)
+                            if first_error:
+                                error_signature = re.sub(r"^(?:\[[^\]\n]+\]\s+){2}", "", first_error)
                         if not reason and before_accounts and status in {"failed", "unknown"}:
                             reason = f"引擎退出，未返回账号结果（退出码 {code}）"
                 finally:
@@ -1266,7 +1459,7 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
                 balance.save(data, account["email"], account["balance"], time.time(), "log")
     except (OSError, sqlite3.Error):
         pass
-    _notify(data, run_id, source, status, accounts, points)
+    _notify(data, run_id, source, status, accounts, points, reason=reason, error_signature=error_signature)
     return code
 
 

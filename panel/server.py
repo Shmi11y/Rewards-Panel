@@ -606,16 +606,7 @@ def read_logs(count: int = 300, source: str = "task") -> dict:
 
 
 def _node_version() -> tuple[bool, str]:
-    node = NODE
-    if node is None or not node.is_file():
-        return False, "缺少 Node.js"
-    try:
-        res = subprocess.run([str(node), "-v"], capture_output=True, text=True, timeout=10,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        out = (res.stdout or res.stderr).strip()
-        return res.returncode == 0, out or "无输出"
-    except Exception as exc:  # noqa: BLE001
-        return False, str(exc)[:80]
+    return run_history.node_version(NODE)
 
 
 def system_browsers() -> dict:
@@ -917,7 +908,6 @@ _local_open = None
 _local_exit = None
 _window_run_lock = threading.Lock()
 _window_run: int | None = None
-_stop_mark: float = 0.0   # 上次手动停止时日志的 mtime，用来压掉"刚跑完仍显示运行中"
 _balance_lock = threading.Lock()
 _balance_jobs: dict[str, dict] = {}
 
@@ -991,29 +981,12 @@ def proc_alive() -> bool:
         return _proc is not None and _proc.poll() is None
 
 
-_pid_alive = run_history.process_alive
-
-
-def task_pid() -> int:
-    try:
-        return int((DATA_DIR / "task.pid").read_text(encoding="utf-8").strip() or 0)
-    except Exception:
-        return 0
-
-
 def run_state() -> str | None:
-    """process=面板启动的 / task=定时守护启动的 / recent=日志仍在动 / None=空闲"""
-    if proc_alive():
-        return "process"
-    pid = task_pid()
-    if pid:
-        return "task" if _pid_alive(pid) else None
-    path = log_path()
-    if path.exists():
-        m = path.stat().st_mtime
-        if m > _stop_mark and (time.time() - m) < 150:
-            return "recent"
-    return None
+    pid = run_history.active_task_pid(DATA_DIR)
+    if not pid:
+        return None
+    with _lock:
+        return "process" if _proc is not None and _proc.pid == pid else "task"
 
 
 def parse_log() -> dict:
@@ -1136,15 +1109,6 @@ def browser_version() -> str:
     return found[-1].name if found else "未安装"
 
 
-def mark_stopped() -> None:
-    global _stop_mark
-    path = log_path()
-    try:
-        _stop_mark = path.stat().st_mtime if path.exists() else 0.0
-    except Exception:
-        _stop_mark = 0.0
-
-
 def _slim_log() -> dict:
     """首页只回最近 40 条动作，全量走 /api/actions"""
     full = parse_log()
@@ -1209,8 +1173,8 @@ def build_status() -> dict:
     return {
         "running": state is not None,
         "runningBy": state,
-        "orphan": (state == "task" and not proc_alive()),
-        "pid": _proc.pid if proc_alive() else None,
+        "orphan": state == "task",
+        "pid": _proc.pid if state == "process" and _proc is not None else None,
         "now": datetime.now().strftime("%H:%M:%S"),
         "log": _slim_log(),
         "session": session_info(),
@@ -1243,47 +1207,16 @@ def build_status() -> dict:
 
 
 def task_preflight(only: str | list[str] | None) -> dict | None:
-    def blocked(message: str, page: str, email: str | None = None) -> dict:
-        return {"ok": False, "msg": message, "help": {"page": page, "email": email}}
-
-    if not _node_version()[0]:
-        return blocked("任务运行时 Node.js 缺失或无法启动。请重新完整解压发布包，或检查执行权限。", "about")
-    required = (ENTRY, ROOT / "task-data.cjs", HOME / "dist/browser/Browser.js",
-                HOME / "dist/util/Load.js", HOME / "dist/util/SessionStore.js",
-                HOME / "node_modules/patchright/package.json")
-    if missing := next((path for path in required if not path.is_file()), None):
-        return blocked(f"缺少任务文件 {missing.relative_to(ROOT).as_posix()}。请重新完整解压发布包。", "about")
-    try:
-        config = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        if not isinstance(config, dict):
-            raise ValueError("Invalid config")
-    except (OSError, ValueError):
-        return blocked("任务配置缺失或无法读取。请核对配置文件，或导入有效的设置备份。", "settings")
-    choice = run_history.engine_browser_choice(DATA_DIR)
-    if choice["resolved"] == "chromium" and not run_history.bundled_browser_available(
-        ROOT, headless=config.get("headless") is True
-    ):
-        return blocked("备用 Chromium 缺失或不完整。" + (
-            "请选择已安装的浏览器，或下载备用 Chromium。" if WINDOWS else "请按 README 补装 Chromium。"
-        ), "participation" if WINDOWS else "about")
-
     selected = [only] if isinstance(only, str) else only
-    try:
-        targets = [account for account in acct.load()["accounts"] if account.get("enabled", True)
-                   and (selected is None or any(email.casefold() == account["email"].casefold() for email in selected))]
-        if not targets:
-            return blocked("所选账号已移除或停用。" if selected else "没有已启用的账号。请先添加或启用账号。", "accounts")
-        available = [account for account in targets if not account_holds.get(DATA_DIR, account["email"])]
-        if not available:
-            return blocked("所选账号均已暂停。请到微软官网确认账号状态后恢复。", "accounts")
-        failures = run_history.account_login_failures(DATA_DIR)
-        if all(failures.get(account["email"].casefold(), 0) > (account.get("lastLogin") or 0)
-               for account in available):
-            return blocked("账号需要重新登录。请登录后再启动任务。", "accounts",
-                           available[0]["email"] if len(available) == 1 else None)
-    except OSError:
-        return blocked("无法读取账号配置。", "accounts")
-    return None
+    problem = run_history.task_preflight(ROOT, DATA_DIR, selected, lambda: acct.load(read_only=True))
+    if problem is None:
+        return None
+    reason, accounts = problem
+    text, page = run_history.START_FAILURE_HELP[reason]
+    if page == "participation" and not WINDOWS:
+        page = "about"
+    email = accounts[0]["email"] if len(accounts) == 1 and accounts[0]["status"] == "needs_login" else None
+    return {"ok": False, "msg": f"{reason}。{text}", "help": {"page": page, "email": email}}
 
 
 def start_run(only: str | list[str] | None = None, *, retry_account: bool = False) -> dict:
@@ -1291,8 +1224,6 @@ def start_run(only: str | list[str] | None = None, *, retry_account: bool = Fals
     with _lock:
         if run_history.participation(DATA_DIR) != "automatic":
             return {"ok": False, "msg": "当前仅查看和提醒，请到微软 Rewards 完成活动"}
-        if _proc is not None and _proc.poll() is None:
-            return {"ok": False, "msg": "已经在运行中"}
         # 定时守护可能已经拉起任务，避免同时跑两份抢同一个账号
         if run_state() is not None:
             return {"ok": False, "msg": "已有任务在运行（可能由定时任务启动）"}
@@ -1369,14 +1300,12 @@ def stop_run() -> dict:
     with _lock:
         tracked = run_history.request_stop(DATA_DIR)
         if tracked is not None:
-            if tracked["ok"]:
-                mark_stopped()
             return tracked
         if proc_alive():
             return {"ok": False, "msg": "任务正在准备或收尾，请稍后再试"}
         # Also stop a live engine started by an older scheduler.
-        ext = task_pid()
-        if not ext or not _pid_alive(ext):
+        ext = run_history.active_task_pid(DATA_DIR, legacy_only=True)
+        if not ext:
             return {"ok": False, "msg": "当前没有在跑"}
         try:
             if not WINDOWS or not run_history.stop_engine(ext):
@@ -1384,7 +1313,6 @@ def stop_run() -> dict:
             (DATA_DIR / "task.pid").unlink(missing_ok=True)
         except (OSError, subprocess.SubprocessError):
             return {"ok": False, "msg": "结束进程失败"}
-        mark_stopped()
         return {"ok": True, "stopped": ext}
 
 

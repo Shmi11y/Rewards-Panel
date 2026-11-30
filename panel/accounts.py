@@ -122,32 +122,39 @@ def _blank(email: str) -> dict:
     }
 
 
-def load() -> dict:
-    if ACC_FILE.exists():
+def load(data_dir: Path = DATA_DIR, *, read_only: bool = False) -> dict:
+    account_file = data_dir / ACC_FILE.name
+    if account_file.exists():
         try:
-            data = json.loads(ACC_FILE.read_text(encoding="utf-8"))
+            data = json.loads(account_file.read_text(encoding="utf-8"))
             if isinstance(data.get("accounts"), list):
                 for item in data["accounts"]:
                     for k, v in _blank(item.get("email", "")).items():
                         item.setdefault(k, v)
+                    if read_only:
+                        continue
                     for k in SECRET_KEYS:
                         if item.get(k):
                             item[k] = unprotect(str(item[k]))
                 # 明文迁移：老文件里的明文密钥，读一次就顺手加密落盘
-                if any(acc.get(k) and not str(acc[k]).startswith("enc:")
-                       for acc in data["accounts"] for k in SECRET_KEYS):
-                    save(data)
+                if not read_only and any(acc.get(k) and not str(acc[k]).startswith("enc:")
+                                         for acc in data["accounts"] for k in SECRET_KEYS):
+                    save(data, data_dir)
                 return data
+            if read_only:
+                raise ValueError("Invalid account configuration")
         except Exception:
-            pass
-    return _migrate_from_env()
+            if read_only:
+                raise OSError("Unable to read account configuration") from None
+    return _migrate_from_env(data_dir, persist=not read_only)
 
 
-def _migrate_from_env() -> dict:
+def _migrate_from_env(data_dir: Path, *, persist: bool) -> dict:
     data = {"active": None, "accounts": []}
-    if ENV_FILE.exists():
+    env_file = data_dir / ENV_FILE.name
+    if env_file.exists():
         found: dict[int, dict] = {}
-        for line in ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
             t = line.strip()
             if not t or t.startswith("#") or "=" not in t:
                 continue
@@ -171,13 +178,15 @@ def _migrate_from_env() -> dict:
             data["accounts"].append(item)
         if data["accounts"]:
             data["active"] = data["accounts"][0]["email"]
-    save(data)
+    if persist:
+        save(data, data_dir)
     return data
 
 
-def save(data: dict) -> None:
+def save(data: dict, data_dir: Path = DATA_DIR) -> None:
     """落盘时把密码类字段 DPAPI 加密，内存里仍是明文"""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    account_file = data_dir / ACC_FILE.name
     out = {"active": data.get("active"), "accounts": []}
     for acc in data.get("accounts", []):
         row = dict(acc)
@@ -185,12 +194,12 @@ def save(data: dict) -> None:
             if row.get(k):
                 row[k] = protect(str(row[k]))
         out["accounts"].append(row)
-    if ACC_FILE.exists():
+    if account_file.exists():
         try:
-            shutil.copy2(ACC_FILE, ACC_FILE.with_suffix(".json.bak"))
+            shutil.copy2(account_file, account_file.with_suffix(".json.bak"))
         except Exception:
             pass
-    ACC_FILE.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    account_file.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _find(data: dict, email: str) -> dict | None:

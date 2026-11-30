@@ -1408,7 +1408,8 @@ function renderNotifications(result){
     '<label class="chk"><input type="checkbox" value="'+key+'"'+(result.muted.includes(key)?'':' checked')+'>'+label+'</label>').join('');
   const visible=result.notifications.filter(item=>!result.muted.includes(item.category));
   $('notificationList').innerHTML=visible.length?visible.map(item=>{
-    const body='<span class="notice-head"><b>'+esc(item.title)+'</b><time class="sub">'+RUN_TIME.format(new Date(item.createdAt*1000))+'</time></span>'
+    const repeats=Number(item.count)>1?' · 重复 '+item.count+' 次':'';
+    const body='<span class="notice-head"><b>'+esc(item.title)+'</b><time class="sub">'+RUN_TIME.format(new Date(item.createdAt*1000))+esc(repeats)+'</time></span>'
       +'<span class="sub">'+esc(item.message)+'</span>';
     if(item.runId){
       const runId=Number(item.runId);

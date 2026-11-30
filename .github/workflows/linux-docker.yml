@@ -114,6 +114,28 @@ jobs:
       - name: Test the extracted Windows package
         shell: pwsh
         run: ./tools/test-windows-package.ps1 -Package RewardsPanel-windows-x64-lite.zip
+      - name: Test portable update and rollback
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $current = [version](Get-Content VERSION -Raw).Trim()
+          $name = 'RewardsPanel-windows-x64-lite.zip'
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=50" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Unable to find the previous Windows release' }
+          $previous = $releases | Where-Object {
+            -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v\d+\.\d+\.\d+$' -and
+            [version]$_.tag_name.Substring(1) -lt $current -and $_.assets.name -contains $name
+          } | Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
+          if (-not $previous) { throw 'No earlier public Windows package is available' }
+          $asset = $previous.assets | Where-Object name -eq $name
+          $old = Join-Path $env:RUNNER_TEMP 'rewards-previous.zip'
+          gh release download $previous.tag_name --pattern $name --output $old
+          if ($LASTEXITCODE -or ('sha256:' + (Get-FileHash -LiteralPath $old).Hash) -ne $asset.digest) {
+            throw 'Previous Windows package could not be downloaded and verified'
+          }
+          python -B tools/test-portable-update.py $old $name
+          if ($LASTEXITCODE) { throw 'Portable update and rollback regression failed' }
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:

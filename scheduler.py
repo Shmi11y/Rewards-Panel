@@ -10,8 +10,7 @@ Rewards 定时守护
     * mode=daily  到点触发（支持多个时间点，同一时间点一天只跑一次）
     * 守护启动或休眠恢复后按配置补最近一次，或记录跳过
     * mode=boot   由 Startup 里的 RewardsBoot.bat 负责，这里空转
-    * 失败重试：触发后若 3 分钟内任务没起来、或日志没有任何新写入，
-                 按 schedule.json 的 retry 次数重试（0~2 次）
+    * 失败重试：等待 3 分钟后，按运行结果判断启动过程是否可重试（0~2 次）
 """
 from __future__ import annotations
 
@@ -36,9 +35,8 @@ from panel import schedule
 
 DATA = Path(os.environ.get("REWARDS_DATA_DIR") or ROOT / "data").resolve()
 PIDFILE = DATA / "scheduler.pid"
-TASK_PID = DATA / "task.pid"
 POLL_SEC = 20
-RETRY_AFTER = 180          # 触发后多久判定“没起来”
+RETRY_AFTER = 180
 MAX_RETRY = 2
 
 
@@ -52,9 +50,6 @@ def log(msg: str) -> None:
         pass
 
 
-_pid_alive = run_history.process_alive
-
-
 def _read_pid(path: Path) -> int:
     try:
         return int(path.read_text(encoding="utf-8").strip() or 0)
@@ -63,22 +58,7 @@ def _read_pid(path: Path) -> int:
 
 
 def task_running() -> bool:
-    pid = _read_pid(TASK_PID)
-    if pid:
-        return _pid_alive(pid)
-    logfile = ROOT / "app" / "logs" / f"{datetime.now():%Y-%m-%d}.log"
-    try:
-        return logfile.exists() and (time.time() - logfile.stat().st_mtime) < 120
-    except Exception:
-        return False
-
-
-def log_mtime() -> float:
-    logfile = ROOT / "app" / "logs" / f"{datetime.now():%Y-%m-%d}.log"
-    try:
-        return logfile.stat().st_mtime
-    except Exception:
-        return 0.0
+    return bool(run_history.active_task_pid(DATA))
 
 
 def trigger(reason: str, *, slot: int, kind: str) -> int:
@@ -95,11 +75,9 @@ def trigger(reason: str, *, slot: int, kind: str) -> int:
 
         targets = accounts.group_emails(group)
         selected = accounts.child_env_for_accounts(targets)
-        if selected is None:
-            run_history.record_skips(DATA, [(slot, f"分组「{group}」没有启用的账号")])
-            return 0
-        env.update(selected)
-        env["REWARDS_SELECTED_ACCOUNTS"] = json.dumps([email.lower() for email in targets])
+        if selected is not None:
+            env.update(selected)
+        env["REWARDS_SELECTED_ACCOUNTS"] = json.dumps([email.lower() for email in targets] if selected else [])
     (ROOT / "logs").mkdir(exist_ok=True)
     try:
         with (ROOT / "logs" / f"task-{datetime.now():%Y-%m-%d}.out").open("ab") as out:
@@ -189,14 +167,13 @@ def _loop() -> None:
                     run_history.record_skips(DATA, skipped)
                     if next_job:
                         slot, kind = next_job
-                        previous_mtime = log_mtime()
                         planned_time = datetime.fromtimestamp(slot).strftime("%Y-%m-%d %H:%M")
                         label = "补跑" if kind == "catch_up" else "定时"
                         pid = trigger(f"{label} {planned_time}", slot=slot, kind=kind)
                         if pid:
                             on_time.discard(slot)
                             pending = {"slot": slot, "kind": kind, "at": time.time(),
-                                       "mtime": previous_mtime, "tries": 1, "left": retry_left}
+                                       "tries": 1, "left": retry_left}
                 if mode != "daily":
                     on_time.clear()
                     pending = None
@@ -211,24 +188,20 @@ def _loop() -> None:
                     sched["catchUpMode"] == "skip" or now.timestamp() - pending["slot"] > sched["catchUpMinutes"] * 60
                 ):
                     pending = None
-                if pending:
-                    elapsed = time.time() - pending["at"]
-                    if elapsed > RETRY_AFTER:
-                        moved = log_mtime() > pending["mtime"]
-                        alive = task_running()
-                        quiet = not moved and not alive
-                        finished = quiet and run_history.scheduled_run_finished(DATA, pending["slot"])
-                        if automatic and quiet and not finished and pending["left"] > 0:
+                if pending and time.time() - pending["at"] >= RETRY_AFTER:
+                    retry = run_history.scheduled_retry_state(DATA, pending["slot"])
+                    if not automatic or retry == "done":
+                        pending = None
+                    elif retry == "retry":
+                        if pending["left"] == 0:
+                            log(f"放弃重试：{pending['slot']} 已无重试次数")
+                            pending = None
+                        elif not task_running():
                             pending["left"] -= 1
                             pending["tries"] += 1
-                            log(f"重试 {pending['tries']} 次：{pending['slot']} 触发后无日志输出")
-                            pending["mtime"] = log_mtime()
+                            log(f"第 {pending['tries']} 次启动：{pending['slot']} 上一次启动遇到临时故障")
                             trigger("定时重试", slot=pending["slot"], kind="retry")
                             pending["at"] = time.time()
-                        else:
-                            if automatic and quiet and not finished:
-                                log(f"放弃重试：{pending['slot']} 无输出且已无重试次数")
-                            pending = None
 
             except Exception as exc:  # 任何异常都不许把守护带走
                 log(f"循环异常（已忽略）: {exc}")
