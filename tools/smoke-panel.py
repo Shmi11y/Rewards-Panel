@@ -55,6 +55,7 @@ def windows_task_smoke(api, data, fixture, fetched):
         assert feedback["run"]["engineBrowser"] == run["engineBrowser"], feedback
         assert email not in json.dumps(feedback), feedback
         assert log["exitCode"] == expected, log
+        assert "[GET-APP-TOKEN]" not in log["text"], log
         if expected:
             assert log["firstError"] == "Error: package smoke first error", log
             assert "Error: package smoke later error" in log["text"], log

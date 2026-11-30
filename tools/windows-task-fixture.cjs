@@ -23,9 +23,10 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === entry.toL
         }
         await page.context().browser().close();
         if (url.searchParams.has('failure')) {
-            process.stderr.write('Error: package smoke first error\nError: package smoke later error\n', () => process.exit(23));
-        } else {
-            process.stdout.write('Packaged browser opened the smoke page\n', () => process.exit(0));
+            fs.writeSync(2, 'Error: package smoke first error\nError: package smoke later error\n');
+            process.exit(23);
         }
+        fs.writeSync(1, 'Packaged browser opened the smoke page\n');
+        process.exit(0);
     };
 }
