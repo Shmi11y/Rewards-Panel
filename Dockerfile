@@ -5,6 +5,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY install-linux.sh ./
+COPY tools/patch-patchright.cjs ./tools/
 RUN bash install-linux.sh --engine-only \
     && rm -rf app/.git app/src app/gui app/tampermonkey app/scripts
 

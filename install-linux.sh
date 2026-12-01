@@ -25,12 +25,14 @@ if [[ ! -e app ]]; then
         npm run build
         npm prune --omit=dev --ignore-scripts
     )
+    node tools/patch-patchright.cjs "$staging"
     mv -T -- "$staging" app
     trap - EXIT
-fi
-if [[ ! -f app/dist/index.js || ! -f app/node_modules/patchright/cli.js ]]; then
+elif [[ ! -f app/dist/index.js || ! -f app/node_modules/patchright/cli.js ]]; then
     echo "现有 app 缺少构建产物，请先备份并移走该目录，再运行安装脚本。" >&2
     exit 1
+else
+    node tools/patch-patchright.cjs app
 fi
 
 if [[ ${1:-} == --engine-only ]]; then

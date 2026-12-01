@@ -45,6 +45,8 @@ try {
     finally {
         Pop-Location
     }
+    & (Join-Path $root 'app/node.exe') (Join-Path $PSScriptRoot 'patch-patchright.cjs') $engine
+    if ($LASTEXITCODE) { throw 'Failed to apply the Patchright TLS metadata patch' }
     $app = Join-Path $root 'app'
     foreach ($dir in 'dist', 'node_modules') {
         $previous = Join-Path $app $dir

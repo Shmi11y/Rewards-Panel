@@ -37,7 +37,7 @@ jobs:
             -czf RewardsPanel-linux-x64.tar.gz \
             VERSION LICENSE THIRD-PARTY-NOTICES.md README.md \
             Dockerfile compose.yaml .dockerignore \
-            install-linux.sh launch-linux.sh panel assets \
+            install-linux.sh launch-linux.sh tools/patch-patchright.cjs panel assets \
             account_holds.py windows_notifications.py run_history.py scheduler.py \
             task-data.cjs run-events.cjs account-guard.cjs login.js app browser
       - name: Test the extracted Linux archive

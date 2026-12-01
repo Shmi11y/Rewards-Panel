@@ -1,6 +1,9 @@
 **
 !Dockerfile
 !install-linux.sh
+!tools/
+tools/*
+!tools/patch-patchright.cjs
 !launch-linux.sh
 !VERSION
 !LICENSE
