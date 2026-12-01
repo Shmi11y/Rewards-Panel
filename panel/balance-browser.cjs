@@ -1,0 +1,108 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DASHBOARD = 'https://rewards.bing.com/dashboard';
+const REWARDS_INFO = 'https://rewards.bing.com/api/getuserinfo';
+const BING_INFO = 'https://www.bing.com/rewards/panelflyout/getuserinfo?channel=BingFlyout&partnerId=BingRewards';
+const MAX_RESPONSE_BYTES = 2_000_000;
+
+function loginOutcome(address) {
+    const {hostname, pathname} = new URL(address);
+    const login = hostname === 'login.live.com' || hostname === 'login.microsoftonline.com';
+    if ((login || hostname === 'account.live.com' || hostname === 'rewards.bing.com') &&
+        /\/(?:challenge|verify|proofs)(?:\/|$)/i.test(pathname)) return 'verification';
+    return login ? 'needs_login' : null;
+}
+
+async function readRewardsBalance(page) {
+    const deadline = Date.now() + 55000;
+    async function navigate(url) {
+        const timeout = Math.min(30000, deadline - Date.now());
+        if (timeout <= 0) return {error: 'timeout'};
+        try {
+            const response = await page.goto(url, {waitUntil: 'domcontentloaded', timeout});
+            if (!response) return {error: 'network'};
+            const error = loginOutcome(response.url());
+            if (error) return {error};
+            if (response.status() === 401) return {error: 'needs_login'};
+            return {response};
+        } catch (error) {
+            return {error: error.name === 'TimeoutError' ? 'timeout' : 'network'};
+        }
+    }
+
+    // Navigate through Rewards in the browser first so its normal sign-in
+    // redirects can establish a Rewards session. Cookie scoping stays with Chromium.
+    let result = await navigate(DASHBOARD);
+    if (result.error) return result;
+    if (result.response.status() >= 500) return {error: 'network'};
+    let error = 'no_balance';
+    for (const [url, key] of [[REWARDS_INFO, 'dashboard'], [BING_INFO, 'flyoutResult']]) {
+        result = await navigate(url);
+        if (result.error === 'needs_login' || result.error === 'verification') return result;
+        if (result.error || result.response.status() >= 500) {
+            if (error !== 'timeout') error = result.error || 'network';
+            continue;
+        }
+        const response = result.response;
+        if (response.status() !== 200 || new URL(response.url()).origin !== new URL(url).origin) continue;
+        const size = Number((await response.headerValue('content-length')) || 0);
+        if (size > MAX_RESPONSE_BYTES) continue;
+        try {
+            const raw = await response.body();
+            if (raw.length > MAX_RESPONSE_BYTES) continue;
+            const payload = JSON.parse(raw);
+            const user = payload?.[key]?.userStatus;
+            if (payload?.isError || !user || user.isRewardsUser === false) continue;
+            const points = user.availablePoints ?? (key === 'flyoutResult' && user.isRewardsUser === true
+                ? payload.userInfo?.balance : undefined);
+            if (Number.isSafeInteger(points) && (points > 0 || (points === 0 && user.isRewardsUser === true))) {
+                return {points};
+            }
+        } catch { /* Missing or malformed data is not a balance. */ }
+    }
+    return {error};
+}
+
+async function main() {
+    let storageState;
+    try {
+        storageState = JSON.parse(fs.readFileSync(0, 'utf8'));
+        if (!Array.isArray(storageState?.cookies)) return {error: 'session'};
+    } catch {
+        return {error: 'session'};
+    }
+
+    let browser;
+    try {
+        const {chromium} = require(path.join(__dirname, '..', 'app', 'node_modules', 'patchright'));
+        const executablePath = process.argv[2];
+        const options = {headless: true, timeout: 7000};
+        if (executablePath) {
+            try {
+                browser = await chromium.launch({...options, executablePath});
+            } catch { /* Try the bundled browser if available. */ }
+        }
+        browser ??= await chromium.launch(options);
+    } catch {
+        return {error: 'browser'};
+    }
+    try {
+        let context;
+        try {
+            context = await browser.newContext({storageState, acceptDownloads: false});
+        } catch {
+            return {error: 'session'};
+        }
+        return await readRewardsBalance(await context.newPage());
+    } finally {
+        await browser.close();
+    }
+}
+
+if (require.main === module) {
+    main().then(result => process.stdout.write(JSON.stringify(result)),
+        () => process.stdout.write(JSON.stringify({error: 'network'})));
+}
+
+module.exports = {readRewardsBalance};

@@ -2,17 +2,13 @@
 from __future__ import annotations
 
 import json
-import re
+import os
 import sqlite3
-import time
+import subprocess
 from contextlib import closing
-from http.client import HTTPSConnection, HTTPException
 from pathlib import Path
 
-ENDPOINTS = (
-    ("rewards.bing.com", "/api/getuserinfo"),
-    ("www.bing.com", "/rewards/panelflyout/getuserinfo?channel=BingFlyout&partnerId=BingRewards"),
-)
+import run_history
 
 
 def recent(data: Path) -> dict:
@@ -38,82 +34,45 @@ def save(data: Path, email: str, points: int, at: float, source: str) -> None:
             WHERE excluded.at >= balances.at""", (email.casefold(), points, at, source))
 
 
-def _cookie_header(state: dict, host: str, route: str) -> str:
-    cookies = []
-    route = route.split("?", 1)[0]
-    now = time.time()
-    for cookie in state.get("cookies", []):
-        domain = cookie.get("domain", "").lower()
-        path = cookie.get("path", "/")
-        name, value = cookie.get("name", ""), cookie.get("value", "")
-        expiry = cookie.get("expires", -1)
-        if (host != domain.lstrip(".") and not (domain.startswith(".") and host.endswith(domain))):
-            continue
-        if route != path and not route.startswith(path.rstrip("/") + "/"):
-            continue
-        if (expiry != -1 and expiry <= now) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name):
-            continue
-        if re.fullmatch(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*", value):
-            cookies.append((len(path), f"{name}={value}"))
-    return "; ".join(value for _, value in sorted(cookies, key=lambda item: -item[0]))
-
-
-def _request(host: str, route: str, cookie: str) -> tuple[int, dict]:
-    with closing(HTTPSConnection(host, timeout=5)) as connection:
-        connection.request("GET", route, headers={
-        "Cookie": cookie, "Accept": "application/json", "Referer": f"https://{host}/",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-        })
-        response = connection.getresponse()
-        if response.status != 200:
-            return response.status, {}
-        raw = response.read(2_000_001)
-        if len(raw) > 2_000_000:
-            return 200, {}
-        try:
-            result = json.loads(raw)
-        except ValueError:
-            return 200, {}
-        return 200, result if isinstance(result, dict) else {}
-
-
-def _points(payload: dict, flyout: bool) -> int | None:
-    record = payload.get("flyoutResult" if flyout else "dashboard") or {}
-    status = record.get("userStatus") or {}
-    if payload.get("isError") or status.get("isRewardsUser") is False:
-        return None
-    points = status.get("availablePoints")
-    if points is None and flyout and status.get("isRewardsUser") is True:
-        points = (payload.get("userInfo") or {}).get("balance")
-    return points if type(points) is int and 0 <= points <= 2**53 - 1 else None
-
-
-def read(db: Path, email: str) -> int:
+def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) -> int:
     if not db.is_file():
         raise ValueError("请先登录此账号")
     with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
         states = conn.execute(
             "SELECT storage_state FROM sessions WHERE email = ? COLLATE NOCASE AND storage_state IS NOT NULL "
-            "ORDER BY updated_at DESC LIMIT 1", (email,),
+            "ORDER BY updated_at DESC, CASE platform WHEN 'desktop' THEN 0 ELSE 1 END LIMIT 1", (email,),
         ).fetchall()
     if not states:
         raise ValueError("请先登录此账号")
-    state = json.loads(states[0][0])
-    transient = False
-    for index, (host, route) in enumerate(ENDPOINTS):
-        cookie = _cookie_header(state, host, route)
-        if not cookie:
-            continue
-        for attempt in range(2):
-            try:
-                code, payload = _request(host, route, cookie)
-            except (OSError, HTTPException):
-                code, payload = 503, {}
-            if code == 200 and (points := _points(payload, index == 1)) is not None:
-                return points
-            if code < 500:
-                break
-            transient = True
-            if attempt == 0:
-                time.sleep(1)
-    raise ValueError("网络或微软服务暂不可用，请稍后重试" if transient else "微软未返回余额，请检查登录会话")
+    node = run_history.node_path(root)
+    helper = root / "panel" / "balance-browser.cjs"
+    if node is None or not node.is_file() or not helper.is_file():
+        raise ValueError("缺少余额同步运行组件，请检查程序文件")
+    paths = run_history.windows_browser_paths() if os.name == "nt" else {}
+    channel = run_history.engine_browser_channel(data, paths)
+    env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(browser_root)}
+    try:
+        result = subprocess.run([str(node), str(helper), paths.get(channel, "")], cwd=root, env=env,
+                                input=states[0][0], capture_output=True, encoding="utf-8", errors="replace",
+                                timeout=75, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        raise ValueError("微软余额查询超时，请稍后重试") from None
+    try:
+        reply = json.loads(result.stdout) if result.returncode == 0 else {}
+    except ValueError:
+        reply = {}
+    if not isinstance(reply, dict):
+        reply = {}
+    points = reply.get("points")
+    if type(points) is int and 0 <= points <= 2**53 - 1:
+        return points
+    messages = {
+        "needs_login": "微软要求重新登录，请在账号页重新登录后再同步",
+        "timeout": "微软余额查询超时，请稍后重试",
+        "network": "网络或微软服务暂不可用，请稍后重试",
+        "browser": "无法启动余额查询浏览器，请检查浏览器设置或安装备用 Chromium",
+        "session": "无法读取登录会话，请重新登录",
+        "verification": "微软要求完成验证，请在微软 Rewards 页面检查",
+        "no_balance": "微软未返回可确认的余额，请在微软 Rewards 页面检查",
+    }
+    raise ValueError(messages.get(reply.get("error"), "余额查询未完成，请稍后重试"))

@@ -924,7 +924,7 @@ def start_balance_sync() -> dict:
 
     def worker() -> None:
         try:
-            points = balance.read(SESSION_DB, email)
+            points = balance.read(SESSION_DB, email, root=ROOT, data=DATA_DIR, browser_root=BROWSER_ROOT)
             now = time.time()
             balance.save(DATA_DIR, email, points, now, "online")
             result = {"state": "ready", "balance": points, "at": now}

@@ -2,19 +2,19 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v0.1.33
+## 下载 v0.1.34
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.33/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.33/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.33/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.34/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.34/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.34/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-v0.1.33 合并失败排查与反馈入口。账号批量操作和油猴安装工具按需显示，「关于」页默认展示版本与更新。 [从旧版覆盖升级](#从旧版覆盖升级)
+v0.1.34 修正余额同步的登录跳转，并让 Rewards 助手区分登录检查超时与需要重新登录。已安装油猴脚本的用户可通过应用教程更新到助手 1.2.2。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 ![Rewards 面板总览，显示积分余额、账号健康、最近运行和定时状态](docs/home-overview.png)
 
@@ -59,7 +59,7 @@ Windows 默认使用系统浏览器，也可在「参与模式」指定 Edge、C
 
 *连接正常时，页面显示当前浏览器、助手版本和启动方式。展开「连接与安装工具」可查看 Edge、Chrome 各自的连接状态。*
 
-- **测试连接。** 展开「连接与安装工具」后，点「打开并测试连接」。助手未响应或版本过旧时，页面会显示安装或修复入口。测试期间不运行任务，需要 Rewards 助手 1.2.1。
+- **测试连接。** 展开「连接与安装工具」后，点「打开并测试连接」。助手未响应或版本过旧时，页面会显示安装或修复入口。测试期间不运行任务，支持 Rewards 助手 1.2.1 和 1.2.2。
 - **仅模拟流程。** 展开「脚本启动方式」下方的「模拟流程」，可预览触发条件和将访问的页面。模拟期间会跳过搜索和每日活动。
 - **自动启动。** 可选择打开必应首页或已登录的 Rewards 仪表盘时启动，也可复用现有定时计划。两种触发重叠时只启动一次。使用自动启动时请保持面板运行，可最小化到托盘。
 - **账号暂停。** 遇到登录失效、身份验证或计分受限时，助手会暂停并通知。到微软官网确认账号状态后，可在「参与模式」解除暂停。
@@ -99,11 +99,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.33 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.33.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.34 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.34.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.33 rewards-panel:local
+   docker tag rewards-panel:0.1.34 rewards-panel:local
    docker compose up -d --no-build
    ```
 

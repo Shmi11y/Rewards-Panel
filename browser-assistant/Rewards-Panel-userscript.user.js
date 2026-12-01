@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Rewards 每日任务助手
 // @namespace    brh.daily.tasks
-// @version      1.2.1
+// @version      1.2.2
 // @description  自动完成 Bing Rewards 每日搜索与每日活动：热搜与联想词双词源、高斯随机间隔、分组休息、拟人浏览、积分监控、风控自动暂停、跨天重置、多标签页锁、可视化控制台。
 // @match        *://www.bing.com/*
 // @match        *://cn.bing.com/*
@@ -33,7 +33,7 @@
 (function () {
     'use strict';
     const PANEL_BRIDGE = null;
-    const SCRIPT_VERSION = '1.2.1';
+    const SCRIPT_VERSION = '1.2.2';
 
     /* ============================================================
      * 0. 基础工具
@@ -257,7 +257,7 @@
 
     let claiming = false;
     async function prepareRun(trigger, intent, ticket = null) {
-        if (!PANEL_BRIDGE) return checkStart();
+        if (!PANEL_BRIDGE) return !(await checkStart());
         if (claiming) return false;
         claiming = true;
         try {
@@ -288,9 +288,10 @@
             st.panelLease = result.lease;
             st.panelTab = tabId();
             saveState(st);
-            if (!await checkStart()) {
+            const problem = await checkStart();
+            if (problem) {
                 if (!store.get('hold', '')) {
-                    await reportRun('finish', { status: 'interrupted', reason: '暂时无法确认微软登录状态' });
+                    await reportRun('finish', { status: 'interrupted', reason: problem });
                     clearPanelRun(result.runId);
                 }
                 return false;
@@ -548,33 +549,48 @@
         const visible = detectRisk();
         if (visible) return Promise.resolve(visible);
         return new Promise(resolve => {
-            const timer = setTimeout(() => finish('unavailable'), 7000);
-            const finish = result => { clearTimeout(timer); resolve(result); };
+            let abort, finished = false;
+            const finish = result => {
+                if (finished) return;
+                finished = true;
+                clearTimeout(timer);
+                resolve(result);
+            };
+            const timer = setTimeout(() => {
+                finish('timeout');
+                abort?.();
+            }, 25000);
             const check = response => {
-                const final = new URL(response.finalUrl || REWARDS_URL);
+                let final;
+                try {
+                    final = new URL(response.finalUrl || REWARDS_URL);
+                } catch {
+                    return finish('unavailable');
+                }
                 const body = response.responseText || '';
-                const message = classifyMessage(body.slice(0, 2000));
-                if (message) return finish(message);
                 if (/\/(?:challenge|verify)\b/i.test(final.pathname)) return finish('verification_required');
                 if (response.status === 401 || final.hostname === 'login.live.com'
                     || final.hostname === 'login.microsoftonline.com') return finish('needs_login');
                 try {
                     const info = JSON.parse(body);
                     const user = info.dashboard?.userStatus;
-                    if (!info.isError && response.status === 200 && user?.isRewardsUser !== false
+                    if (final.hostname === 'rewards.bing.com' && !info?.isError && response.status === 200
+                        && user?.isRewardsUser !== false
                         && Number.isInteger(user?.availablePoints)) return finish('');
-                    if (user?.isRewardsUser === false) return finish('needs_login');
                 } catch { /* An unexpected response is not a reason to start. */ }
-                finish('unavailable');
+                finish(classifyMessage(body.slice(0, 2000)) || 'unavailable');
             };
             try {
                 const url = 'https://rewards.bing.com/api/getuserinfo';
                 if (typeof GM_xmlhttpRequest === 'function') {
-                    GM_xmlhttpRequest({ method: 'GET', url, timeout: 6500, onload: check,
-                        onerror: () => finish('unavailable'), ontimeout: () => finish('unavailable'),
+                    const request = GM_xmlhttpRequest({ method: 'GET', url, timeout: 24000, onload: check,
+                        onerror: () => finish('unavailable'), ontimeout: () => finish('timeout'),
                         headers: { Accept: 'application/json' } });
+                    abort = () => request?.abort?.();
                 } else if (isRewards()) {
-                    fetch(url).then(async response => check({
+                    const controller = new AbortController();
+                    abort = () => controller.abort();
+                    fetch(url, { signal: controller.signal }).then(async response => check({
                         status: response.status, finalUrl: response.url, responseText: await response.text()
                     })).catch(() => finish('unavailable'));
                 } else finish('unavailable');
@@ -599,25 +615,28 @@
         const state = await panelRequest('status');
         const held = store.get('hold', '');
         if ((PANEL_BRIDGE && !state?.active) || state?.hold || (held && !state?.active)) {
-            setStatus('已暂停，请先在微软官网确认账号状态，再恢复脚本');
+            const message = '已暂停，请先在微软官网确认账号状态，再恢复脚本';
+            setStatus(message);
             render();
-            return false;
+            return message;
         }
         const reason = await checkMicrosoftSession();
-        if (reason && reason !== 'unavailable') {
+        if (HOLD_TEXT[reason]) {
             await holdRun(reason);
-            return false;
+            return HOLD_TEXT[reason];
         }
         if (reason) {
-            setStatus('暂时无法确认微软登录状态，请打开 Rewards 检查');
+            const message = reason === 'timeout' ? '微软登录检查超时，请稍后重试'
+                : '暂时无法确认微软登录状态，请打开 Rewards 检查';
+            setStatus(message);
             render();
-            return false;
+            return message;
         }
         if (held) store.del('hold');
         const current = loadState();
         current.sessionCheckedAt = Date.now();
         saveState(current);
-        return true;
+        return '';
     }
 
     /* ============================================================
@@ -698,8 +717,9 @@
         try {
             const risk = detectRisk();
             if (risk) { await holdRun(risk); return; }
-            if (Date.now() - (st0.sessionCheckedAt || 0) >= 60000 && !await checkStart()) {
-                if (!loadState().paused) pauseRun('暂时无法确认微软登录状态，已暂停', 'interrupted');
+            const problem = Date.now() - (st0.sessionCheckedAt || 0) >= 60000 ? await checkStart() : '';
+            if (problem) {
+                if (!loadState().paused) pauseRun(problem, 'interrupted');
                 return;
             }
 
@@ -1329,8 +1349,10 @@
         if (st.paused || !isOwnerTab() || (st.panelRun && !ownsPanelRun(st))) return;
         if (st.phase === 'activity') {
             if (!acquireLock()) return;
-            if (!await checkStart()) {
-                if (!loadState().paused) pauseRun('暂时无法确认微软登录状态，已暂停', 'interrupted');
+            const problem = await checkStart();
+            if (problem) {
+                if (!loadState().paused) pauseRun(problem, 'interrupted');
+                releaseLock();
                 return;
             }
             const n = await doActivities();
