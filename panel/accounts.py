@@ -265,30 +265,36 @@ def remove(email: str) -> bool:
         return len(data["accounts"]) < before
 
 
-def bulk(action: str) -> dict:
-    """批量操作：enable_all / disable_all / remove_disabled"""
+def bulk(action: str, emails: list[str] | None = None) -> dict:
+    selected_action = action in ("enable_selected", "disable_selected", "remove_selected")
+    if selected_action:
+        if not isinstance(emails, list) or not emails or any(
+                not isinstance(email, str) or not email.strip() for email in emails):
+            return {"ok": False, "msg": "请选择要操作的账号"}
+        selected = {email.strip().lower() for email in emails}
+    else:
+        if emails is not None or action not in ("enable_all", "disable_all", "remove_disabled"):
+            return {"ok": False, "msg": "未知操作"}
+        selected = set()
     with _lock:
         data = load()
-        changed = 0
-        if action == "enable_all":
-            for a in data["accounts"]:
-                if not a.get("enabled", True):
-                    a["enabled"] = True
-                    changed += 1
-        elif action == "disable_all":
-            for a in data["accounts"]:
-                if a.get("enabled", True):
-                    a["enabled"] = False
-                    changed += 1
-        elif action == "remove_disabled":
-            before = len(data["accounts"])
-            data["accounts"] = [a for a in data["accounts"] if a.get("enabled", True)]
-            changed = before - len(data["accounts"])
+        targets = [a for a in data["accounts"] if not selected_action or a["email"].lower() in selected]
+        if selected_action and selected != {a["email"].lower() for a in targets}:
+            return {"ok": False, "msg": "所选账号已变更，请刷新后重新选择"}
+        if action in ("remove_selected", "remove_disabled"):
+            removed = selected if selected_action else {a["email"].lower() for a in targets if not a.get("enabled", True)}
+            data["accounts"] = [a for a in data["accounts"] if a["email"].lower() not in removed]
+            changed = len(removed)
             if data.get("active") and not any(
                     a["email"].lower() == data["active"].lower() for a in data["accounts"]):
                 data["active"] = data["accounts"][0]["email"] if data["accounts"] else None
         else:
-            return {"ok": False, "msg": "未知操作"}
+            enabled = action in ("enable_all", "enable_selected")
+            changed = 0
+            for a in targets:
+                if a.get("enabled", True) != enabled:
+                    a["enabled"] = enabled
+                    changed += 1
         save(data)
     return {"ok": True, "changed": changed}
 

@@ -1808,7 +1808,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/prefs":
             result = set_prefs(body)
         elif self.path == "/api/accounts/bulk":
-            result = acct.bulk(str(body.get("action", "")))
+            result = acct.bulk(str(body.get("action", "")), body.get("emails"))
             if result.get("ok"):
                 acct.write_env()
         elif self.path == "/api/schedule/skip":

@@ -68,14 +68,9 @@
   .c4{grid-template-columns:repeat(4,1fr)}
   .c2{grid-template-columns:1.5fr 1fr}
   .row.top{align-items:start}
-  .about-columns{display:grid;grid-template-columns:1.5fr 1fr;gap:18px;align-items:start}
-  .about-column{display:grid;gap:18px;align-content:start;min-width:0}
-  .about-version{grid-column:2;grid-row:1}
-  .about-tools{grid-column:1;grid-row:1}
-  @media(max-width:1100px){
-    .about-columns{grid-template-columns:1fr}
-    .about-version,.about-tools{grid-column:auto;grid-row:auto}
-  }
+  .about-layout{display:grid;gap:12px;max-width:960px}
+  .disclosure>summary{cursor:pointer;color:var(--text);font-weight:600}
+  .disclosure[open]>summary{margin-bottom:14px}
   @media(max-width:1100px){.c4{grid-template-columns:repeat(2,1fr)}.c2{grid-template-columns:1fr}}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px;box-shadow:var(--sh)}
   .k{color:var(--muted);font-size:12px}
@@ -293,7 +288,6 @@
   .feedback-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:14px}
   #feedbackDraft{min-height:155px}
   #feedbackDialog [hidden]{display:none}
-  .notice-feedback{justify-self:end}
   #toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(14px);background:#1b2330;color:#fff;border-radius:10px;padding:9px 18px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:60}
   #toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
   .frow{display:grid;grid-template-columns:100px 1fr;gap:12px;align-items:center;margin-bottom:11px}
@@ -387,11 +381,8 @@
   .account-toolbar .inline{gap:8px}
   .account-toolbar .k{margin-right:auto}
   .account-toolbar input.tin{max-width:180px}
-  .account-options{position:relative;min-width:0}
-  .account-options summary{list-style:none}
-  .account-options summary::-webkit-details-marker{display:none}
-  .account-bulk-panel{position:absolute;right:0;z-index:2;display:grid;gap:6px;min-width:max-content;margin-top:8px;padding:8px;
-    background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--sh)}
+  .account-bulk-panel{padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+  .account-bulk-panel[hidden],#accountBulkActions[hidden]{display:none}
   .account-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:8px;padding:12px;
     background:var(--panel);border:1px solid var(--line);border-radius:10px}
   .account-filters[hidden]{display:none}
@@ -473,7 +464,7 @@
   .home-schedule-actions{justify-content:flex-start}
   #scriptModeSetup:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;align-items:start}
   #scriptAutomationOptions{display:grid;justify-items:start}
-  #scriptConnectionHelp[hidden],button.sm[hidden]{display:none}
+  button.sm[hidden],.inline[hidden]{display:none}
   #browserPreference{border:1px solid var(--line2);border-radius:7px;background:var(--soft);color:var(--text);font:inherit;padding:6px 9px}
   .history-filter select{background:var(--soft);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;color:var(--text);font:inherit}
   .history-filters{padding-bottom:12px;border-bottom:1px solid var(--line)}
@@ -523,7 +514,6 @@
         <button class="navitem" data-nav="schedule" title="定时计划"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1z M8 3v4 M16 3v4 M4 10h16 M8 14h3"/></svg><span>定时计划</span></button>
       </div>
       <div class="nav-group" role="group" aria-label="维护"><div class="nav-label" aria-hidden="true">维护</div>
-        <button class="navitem" data-nav="logs" title="日志"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4z M7 8l3 3-3 3 M12 15h4"/></svg><span>日志</span></button>
         <button class="navitem" data-nav="about" title="关于"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 11v6 M12 7v.2"/></svg><span>关于</span></button>
       </div>
     </nav>
@@ -642,15 +632,7 @@
         <div class="account-toolbar">
           <div class="inline">
             <div class="k" id="accSummary"></div>
-            <details class="account-options" id="accountBulk">
-              <summary class="button-link ghost sm">批量操作 <span aria-hidden="true">▾</span></summary>
-              <div class="account-bulk-panel">
-                <button class="ghost sm" data-bulk="enable_all">全部启用</button>
-                <button class="ghost sm" data-bulk="disable_all">全部停用</button>
-                <button class="ghost sm" data-bulk="remove_disabled">清理停用</button>
-                <button class="ghost sm" id="btnReloginNeeded">批量重登</button>
-              </div>
-            </details>
+            <button class="ghost sm" id="accountBulk" aria-pressed="false" aria-controls="accountBulkPanel" hidden>选择账号</button>
             <a class="button-link sm" id="redeemRewards" href="https://rewards.bing.com/redeem" target="_blank"
                  rel="noopener noreferrer" title="在浏览器打开微软官方兑换页">兑换奖励 <span aria-hidden="true">↗</span></a>
             <button id="btnAdd" class="primary sm">添加账号</button>
@@ -676,6 +658,19 @@
             <option value="">不限失败时间</option><option value="1">近 24 小时失败</option><option value="7">近 7 天失败</option>
           </select>
           <select aria-label="分组筛选" id="accGroup" class="tin"><option value="">全部分组</option></select>
+          <select aria-label="启用状态筛选" id="accEnabled" class="tin">
+            <option value="">全部启用状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option>
+          </select>
+          </div>
+          <div class="account-bulk-panel inline" id="accountBulkPanel" hidden>
+            <label class="chk"><input type="checkbox" id="selectVisibleAccounts">全选当前结果</label>
+            <span class="sub" id="accountSelectionCount" role="status"></span>
+            <div class="inline" id="accountBulkActions" hidden>
+              <button class="ghost sm" data-bulk="enable_selected">启用所选</button>
+              <button class="ghost sm" data-bulk="disable_selected">停用所选</button>
+              <button class="ghost sm" data-bulk="relogin">重新登录所选</button>
+              <button class="ghost sm" data-bulk="remove_selected">删除所选</button>
+            </div>
           </div>
         </div>
         <div class="grid" id="accGrid"></div>
@@ -727,6 +722,7 @@
 
       <section data-page="logs">
         <div class="card">
+          <div class="inline" style="margin-bottom:12px"><button class="ghost sm" id="backToTroubleshooting">返回高级排查</button></div>
           <div class="toolbar" style="margin-bottom:12px">
             <select id="logSource" class="tin" aria-label="日志来源" style="width:132px">
               <option value="task">任务日志</option><option value="startup">启动日志</option>
@@ -752,8 +748,7 @@
       </section>
 
       <section data-page="about">
-        <div class="about-columns">
-          <div class="about-column about-version">
+        <div class="about-layout">
             <div class="card">
               <h2>关于</h2>
               <div class="kv" id="aboutBox"></div>
@@ -768,8 +763,11 @@
                 </a>
               </div>
               <div class="sub" id="updateStatus" role="status" style="margin-top:8px"></div>
-              <p class="sub" id="rollbackInfo" hidden></p>
-              <ul class="sub" id="upgradeHistory" hidden></ul>
+              <details class="disclosure card-actions" id="updateHistoryDetails" hidden>
+                <summary>更新历史与恢复点</summary>
+                <p class="sub" id="rollbackInfo" hidden></p>
+                <ul class="sub" id="upgradeHistory" hidden></ul>
+              </details>
               <div class="update-details" id="updateRelease" hidden>
                 <p><strong>更新摘要</strong></p>
                 <div class="sub update-notes" id="updateNotes" tabindex="0"></div>
@@ -791,56 +789,36 @@
                   </ol>
                 </div>
               </div>
-              <div class="sub" style="margin-top:14px;line-height:1.9">
-                凭据保存在 <b>data/.env</b> 与 <b>data/accounts.json</b>，登录会话保存在 <b>data/sessions/</b>。
-              </div>
             </div>
-            <div class="card">
-              <h2>使用风险与免责声明</h2>
-              <p class="sub">本程序仅供学习与交流，是独立的第三方项目。使用者应遵守微软 Rewards 条款，自行判断并承担使用风险。微软可能限制计分或兑换、停用 Rewards 账号或取消积分。</p>
-              <p class="sub">微软规定每人只能使用一个 Rewards 账号，每户最多六个。家庭成员分别使用自己的账号和同一人使用多个账号赚分是两种情况。微软公开条款未规定共用设备本身会导致自动停用。</p>
-              <p class="sub">微软禁止使用机器人、宏或其他自动化方式赚取积分。你可以使用「手动模式」，在微软官网自行完成活动。</p>
-              <div class="inline card-actions">
-                <a class="button-link ghost sm" href="https://www.microsoft.com/en/servicesagreement/" target="_blank" rel="noopener noreferrer">微软服务协议 ↗</a>
-                <a class="button-link ghost sm" href="https://support.microsoft.com/en-us/accounts-billing/rewards/getting-the-most-out-of-microsoft-rewards" target="_blank" rel="noopener noreferrer">账号政策 ↗</a>
-              </div>
-            </div>
-            <div class="card">
-              <h2>脱敏诊断报告</h2>
-              <p class="sub">包含版本、启动日志节选和最近一次失败摘要，可用于反馈问题。</p>
-              <div class="inline card-actions">
-                <button class="ghost" id="previewDiagnostics">预览诊断报告</button>
-              </div>
-            </div>
-            <div class="card">
-              <h2>问题反馈</h2>
-              <p class="sub">填写问题和复现步骤，自动带上版本、模式和运行编号。提交前可核对脱敏内容。</p>
+            <details class="card disclosure" id="aboutSupport">
+              <summary>诊断与反馈</summary>
               <div class="inline card-actions">
                 <button class="primary" id="openFeedback">提交反馈</button>
               </div>
-            </div>
-          </div>
-          <div class="about-column about-tools">
-            <div class="card">
-              <h2>自检</h2>
-              <div id="selfBox"><div class="empty">读取中</div></div>
-              <div class="inline card-actions" style="gap:9px">
-                <button class="ghost" id="selfRun">重新检查</button>
-                <button class="ghost" id="btnClean">清理缓存<span class="sub" id="cacheSize" style="margin-left:6px"></span></button>
-              </div>
-            </div>
-            <div class="card" id="windowPreferences">
-              <h2>窗口</h2>
+              <details class="disclosure card-actions" id="advancedTroubleshooting">
+                <summary>高级排查</summary>
+                <div id="selfBox"><div class="empty">读取中</div></div>
+                <div class="kv card-actions" id="aboutPaths"></div>
+                <div class="inline card-actions">
+                  <button class="ghost" id="selfRun">重新自检</button>
+                  <button class="ghost" id="allTroubleshootingLogs">查看完整日志</button>
+                  <button class="ghost" id="previewDiagnostics">预览诊断报告</button>
+                  <button class="ghost" id="btnClean">清理缓存<span class="sub" id="cacheSize" style="margin-left:6px"></span></button>
+                </div>
+              </details>
+            </details>
+            <details class="card disclosure" id="windowPreferences">
+              <summary>窗口</summary>
               <label class="chk" id="trayPreference"><input type="checkbox" id="keepInTray">关闭窗口后留在托盘</label>
-            </div>
-            <div class="card">
-              <h2>设置备份</h2>
+            </details>
+            <details class="card disclosure">
+              <summary>备份与迁移</summary>
               <p class="sub">导出的 JSON 包含任务设置、定时计划和界面偏好。</p>
               <details class="card-actions">
                 <summary>备份和迁移账号数据</summary>
-                <p class="sub">先结束任务并关闭面板和定时守护，再完整复制数据目录。Windows 和 Linux 默认是程序目录下的 <b>data/</b>，自定义路径以本页「数据目录」为准。</p>
+                <p class="sub">先结束任务并关闭面板和定时守护，再完整复制数据目录。Windows 和 Linux 默认是程序目录下的 <b>data/</b>，自定义路径见「高级排查」的「数据目录」。</p>
                 <p class="sub">Docker 请先停止 Rewards 容器，再备份 Compose 的 <b>rewards-data</b> 数据卷。迁移时把备份恢复到新容器挂载到 <b>/opt/rewards/data</b> 的卷，启动后检查登录状态和定时计划。</p>
-                <p class="sub">完整备份含账号凭据和登录会话，请妥善保存。更换设备后，微软可能要求重新登录。</p>
+                <p class="sub">完整备份含凭据文件 <b>.env</b>、<b>accounts.json</b> 和 <b>sessions/</b> 登录会话，请妥善保存。更换设备后，微软可能要求重新登录。</p>
               </details>
               <div class="inline card-actions">
                 <button class="ghost" id="exportSettings">导出设置</button>
@@ -848,12 +826,21 @@
                 <input id="settingsBackupFile" type="file" accept=".json,application/json" hidden>
               </div>
               <div class="sub" id="backupStatus" role="status" style="margin-top:8px"></div>
-            </div>
-            <details class="card" id="licenseDetails">
+            </details>
+            <details class="card disclosure">
+              <summary>使用风险与免责声明</summary>
+              <p class="sub">本程序仅供学习与交流，是独立的第三方项目。使用者应遵守微软 Rewards 条款，自行判断并承担使用风险。微软可能限制计分或兑换、停用 Rewards 账号或取消积分。</p>
+              <p class="sub">微软规定每人只能使用一个 Rewards 账号，每户最多六个。家庭成员分别使用自己的账号和同一人使用多个账号赚分是两种情况。微软公开条款未规定共用设备本身会导致自动停用。</p>
+              <p class="sub">微软禁止使用机器人、宏或其他自动化方式赚取积分。你可以使用「手动模式」，在微软官网自行完成活动。</p>
+              <div class="inline card-actions">
+                <a class="button-link ghost sm" href="https://www.microsoft.com/en/servicesagreement/" target="_blank" rel="noopener noreferrer">微软服务协议 ↗</a>
+                <a class="button-link ghost sm" href="https://support.microsoft.com/en-us/accounts-billing/rewards/getting-the-most-out-of-microsoft-rewards" target="_blank" rel="noopener noreferrer">账号政策 ↗</a>
+              </div>
+            </details>
+            <details class="card disclosure" id="licenseDetails">
               <summary>许可证与第三方声明</summary>
               <pre class="logbox run-log card-actions" id="licenseText" tabindex="0" aria-label="许可证与第三方声明"></pre>
             </details>
-          </div>
         </div>
       </section>
 
@@ -877,27 +864,34 @@
         </div>
         <div id="scriptModeSetup" hidden>
           <div class="card">
-            <h2>油猴脚本安装</h2>
-            <p class="sub">用本机 Edge 或 Chrome 安装 Tampermonkey，再添加「Rewards 助手」脚本。</p>
-            <div class="inline card-actions">
-              <button class="primary" id="participationScriptGuide">打开安装教程</button>
-              <button class="ghost" id="checkScriptConnection">打开并测试连接 ↗</button>
-            </div>
+            <h2>脚本连接</h2>
+            <p class="sub" id="scriptSelectedConnection"></p>
+            <div class="inline card-actions" id="scriptQuickActions" hidden></div>
+            <button class="ghost sm card-actions" id="chooseScriptBrowser" hidden>选择 Edge 或 Chrome</button>
             <p class="sub card-actions" id="scriptConnectionFeedback" role="status" hidden></p>
-            <button class="ghost sm" id="scriptConnectionHelp" hidden>打开安装教程</button>
-            <ul class="sub script-connections" id="scriptBrowserConnections"></ul>
+            <details class="disclosure card-actions" id="scriptConnectionTools">
+              <summary>连接与安装工具</summary>
+              <ul class="sub script-connections" id="scriptBrowserConnections"></ul>
+              <div class="inline card-actions" id="scriptToolActions">
+                <button class="ghost" id="participationScriptGuide">打开安装教程</button>
+                <button class="ghost" id="checkScriptConnection">打开并测试连接 ↗</button>
+              </div>
+            </details>
           </div>
           <div class="card">
             <h2>脚本启动方式</h2>
             <div class="inline card-actions" id="scriptAutomationOptions">
               <label class="chk"><input type="checkbox" id="scriptOpenPage" disabled>打开页面时自动开始</label>
               <label class="chk"><input type="checkbox" id="scriptScheduled" disabled>按现有定时计划自动开始</label>
-              <label class="chk"><input type="checkbox" id="scriptSimulation" disabled>仅模拟流程</label>
             </div>
-            <p class="sub card-actions">默认由你手动开始。开启模拟后，运行记录会列出计划触发条件和将访问的页面。模拟期间不执行搜索或每日活动。</p>
-            <p class="sub">自动启动需要保持面板运行，可最小化到托盘。</p>
-            <div class="inline card-actions"><button class="ghost" id="previewScriptSimulation">预览模拟流程</button></div>
-            <div id="scriptSimulationPreview" class="sub script-report" aria-live="polite" hidden></div>
+            <p class="sub card-actions">默认由你手动开始。启用自动启动后，请保持面板运行。</p>
+            <details class="disclosure card-actions" id="scriptSimulationTools">
+              <summary id="scriptSimulationSummary">模拟流程</summary>
+              <label class="chk"><input type="checkbox" id="scriptSimulation" disabled>仅模拟流程</label>
+              <p class="sub card-actions">模拟会记录触发条件和页面，跳过搜索和每日活动。</p>
+              <div class="inline card-actions"><button class="ghost" id="previewScriptSimulation">预览模拟流程</button></div>
+              <div id="scriptSimulationPreview" class="sub script-report" aria-live="polite" hidden></div>
+            </details>
             <p class="sub card-actions" id="scriptAutomationStatus" role="status" hidden></p>
             <div class="inline card-actions">
               <button class="ghost" id="resumeScriptTasks" hidden>我已确认账号状态，恢复脚本</button>
@@ -1138,7 +1132,13 @@
     <button class="ghost sm" id="copyRunError">复制错误摘要</button>
     <span class="sub" id="copyRunErrorStatus" role="status"></span>
   </div>
-  <pre class="logbox run-log" id="runLogText" tabindex="0" aria-label="本次运行的日志" hidden></pre>
+  <div class="inline card-actions" id="runSupportActions" hidden>
+    <button class="primary sm" id="runSupportFeedback">反馈此问题</button>
+  </div>
+  <details class="disclosure card-actions" id="runLogDetails" hidden>
+    <summary>查看完整日志</summary>
+    <pre class="logbox run-log" id="runLogText" tabindex="0" aria-label="本次运行的日志"></pre>
+  </details>
 </dialog>
 <dialog class="run-dialog" id="diagnosticsDialog" aria-labelledby="diagnosticsTitle">
   <div class="run-dialog-head">
@@ -1160,7 +1160,7 @@
   </div>
   <details class="sub">
     <summary>怎样反馈更有效？</summary>
-    <p>写清楚发生了什么、怎么复现、原本期待什么。任务失败时，从「运行记录」展开对应记录并查看本次日志，可手动补充相关错误。分享前请检查正文和截图，删除账号、路径和凭据。</p>
+    <p>写清楚发生了什么、怎么复现、原本期待什么。从运行记录的「排查问题」进入时，会带入本次运行编号。分享前请检查正文和截图，删除账号、路径和凭据。</p>
   </details>
   <form class="feedback-form card-actions" id="feedbackForm">
     <label>问题类型
@@ -1420,12 +1420,7 @@ function renderNotifications(result){
     const repeats=Number(item.count)>1?' · 重复 '+item.count+' 次':'';
     const body='<span class="notice-head"><b>'+esc(item.title)+'</b><time class="sub">'+RUN_TIME.format(new Date(item.createdAt*1000))+esc(repeats)+'</time></span>'
       +'<span class="sub">'+esc(item.message)+'</span>';
-    if(item.runId){
-      const runId=Number(item.runId);
-      const feedback=['failed','login','restriction'].includes(item.category)
-        ? '<button class="ghost sm notice-feedback" data-feedback-run="'+runId+'" data-feedback-type="'+(item.category==='login'?'登录问题':'任务失败')+'">反馈此问题</button>' : '';
-      return '<button class="ghost notice-row" data-notification-run="'+runId+'">'+body+'</button>'+feedback;
-    }
+    if(item.runId) return '<button class="ghost notice-row" data-notification-run="'+Number(item.runId)+'">'+body+'</button>';
     if(item.category==='reminder') return '<a class="button-link ghost notice-row" href="'+REWARDS_DASHBOARD+'" target="_blank" rel="noopener noreferrer" data-rewards-dashboard>'+body+'</a>';
     return '<div class="notice-row">'+body+'</div>';
   }).join(''):'<div class="empty">暂无通知</div>';
@@ -1552,7 +1547,7 @@ function dialog(opt){
 function nav(page){
   PAGE=page;
   document.querySelectorAll('.navitem').forEach(n=>{
-    const active=n.dataset.nav===page;
+    const active=n.dataset.nav===(page==='logs'?'about':page);
     n.classList.toggle('on',active);
     if(active) n.setAttribute('aria-current','page');
     else n.removeAttribute('aria-current');
@@ -1724,6 +1719,10 @@ function historyResult(run){
   return Object.hasOwn(RUN_STATUSES,run.status)?run.status:'unknown';
 }
 
+function historyIsIssue(run){
+  return HISTORY_ANOMALIES.has(historyResult(run)) || historyAccounts(run).some(item=>HISTORY_ANOMALIES.has(item.status));
+}
+
 function matchesHistory(run){
   const accounts=historyAccounts(run), account=$('historyAccount').value;
   const mode=$('historyMode').value, trigger=$('historyTrigger').value, result=$('historyResult').value;
@@ -1731,8 +1730,7 @@ function matchesHistory(run){
     && (!mode||(run.mode&&run.mode!=='pending'?run.mode:'unknown')===mode)
     && (!trigger||historyTrigger(run)===trigger)
     && (!result||historyResult(run)===result)
-    && (!$('historyOnlyIssues').checked || HISTORY_ANOMALIES.has(historyResult(run))
-      || accounts.some(item=>HISTORY_ANOMALIES.has(item.status)));
+    && (!$('historyOnlyIssues').checked || historyIsIssue(run));
 }
 
 function historyOptions(id,label,entries){
@@ -1797,7 +1795,7 @@ function renderRunHistory(target=null){
     }).join('');
     const note=run.startupHelp ? renderStartupHelp(run)
       : run.reason ? '<p class="sub">'+esc(run.reason)+'</p>'
-      : !run.script && ['failed','unknown'].includes(run.status) ? '<p class="sub">暂未识别具体原因，请查看本次日志。</p>' : '';
+      : !run.script && ['failed','unknown'].includes(run.status) ? '<p class="sub">暂未识别具体原因，可打开「排查问题」。</p>' : '';
     const manualEntry=run.script||['reminded','assisted'].includes(run.status);
     const accounts=manualEntry ? '' : results ? '<div class="history-results"><table><thead><tr><th>账号</th><th>任务结果</th><th>积分变化</th><th>操作</th></tr></thead><tbody>'
       +results+'</tbody></table></div>' : '<p class="sub">'+(run.status==='running'?'运行结束后显示账号结果':'暂无账号结果')+'</p>';
@@ -1808,10 +1806,11 @@ function renderRunHistory(target=null){
       ?'<button class="ghost sm" data-run-action="retry-all"'+(historyActionPending?' disabled':'')+'>重试失败账号</button>':'';
     const browserReopen=run.script && BROWSER_LABELS[run.script.browser] && run.script.browser!=='default'
       ?'<button class="ghost sm" data-run-action="reopen"'+(historyActionPending?' disabled':'')+'>在 '+esc(BROWSER_LABELS[run.script.browser])+' 中打开 Rewards ↗</button>':'';
-    const logButton=manualEntry || run.scheduleKind==='skipped' || (run.status==='skipped'&&run.reason)
-      ? '' : '<button class="ghost sm" data-run-action="log">查看本次日志</button>';
-    const actions=browserReopen+retryAll+logButton+
-      '<button class="ghost sm" data-feedback-run="'+id+'" data-feedback-type="'+(run.status==='needs_login'?'登录问题':run.script?'油猴模式':'任务失败')+'">反馈此问题</button>';
+    const hasLog=!manualEntry && run.scheduleKind!=='skipped' && !(run.status==='skipped'&&run.reason);
+    const issue=historyIsIssue(run);
+    const support=issue||hasLog
+      ? '<button class="ghost sm" data-run-action="log">'+(issue?'排查问题':'查看本次日志')+'</button>' : '';
+    const actions=browserReopen+retryAll+support;
     return '<details class="run-entry" data-run="'+id+'"'+(open?' open':'')+'><summary>'
       +runBadge(run.status)+'<span class="k">'+esc(runSummary(run))+'</span></summary><div class="run-entry-body">'
       +note+(run.script?scriptRunDetails(run.script):'')
@@ -1829,7 +1828,15 @@ function renderRunHistory(target=null){
   }
 }
 
-const START_HELP_LABELS={about:'打开关于',accounts:'检查账号',settings:'打开任务设置',participation:'打开浏览器设置'};
+const START_HELP_LABELS={about:'打开高级排查',accounts:'检查账号',settings:'打开任务设置',participation:'打开浏览器设置'};
+
+function openTroubleshooting(){
+  nav('about');
+  $('aboutSupport').open=$('advancedTroubleshooting').open=true;
+  const heading=$('advancedTroubleshooting').querySelector('summary');
+  heading.scrollIntoView({block:'nearest'});
+  heading.focus({preventScroll:true});
+}
 
 async function showStartProblem(result){
   const {page,email}=result.help||{};
@@ -1837,7 +1844,8 @@ async function showStartProblem(result){
   if(!label){ toast(result.msg||'启动失败'); return; }
   const confirmed=await dialog({title:'任务暂未启动',desc:result.msg,input:false,ok:label,cancel:'关闭'});
   if(!confirmed) return;
-  nav(page);
+  if(page==='about') openTroubleshooting();
+  else nav(page);
   if(email) await doLogin(email);
 }
 
@@ -1876,15 +1884,30 @@ async function loadRunHistory(){
   }
 }
 
-async function showRunLog(id, summary){
+function revealRunError(){
+  const output=$('runLogText'), errorLine=output.querySelector('mark');
+  if(!$('runLogDetails').open || !errorLine) return;
+  output.scrollTop+=errorLine.getBoundingClientRect().top-output.getBoundingClientRect().top-12;
+}
+
+async function showRunLog(run, summary){
+  if(!run) return;
   const request=++runLogRequest;
   const dialog=$('runLogDialog'), feedback=$('runLogFeedback'), output=$('runLogText');
+  const {id}=run, issue=historyIsIssue(run), details=$('runLogDetails');
+  $('runLogTitle').textContent=issue?'排查本次运行':'本次日志';
   $('runLogMeta').textContent=summary;
   $('runLogError').hidden=true;
   $('copyRunErrorStatus').textContent='';
   feedback.textContent='正在读取本次日志…';
-  output.hidden=true;
+  details.hidden=true;
+  details.open=!issue;
   output.textContent='';
+  $('runSupportActions').hidden=!issue;
+  $('runSupportFeedback').onclick=()=>{
+    dialog.close();
+    openFeedback(String(id),run.script?'油猴模式':run.status==='needs_login'?'登录问题':'任务失败');
+  };
   dialog.showModal();
   try{
     const result=await (await fetch('/api/runs/'+id+'/log',{cache:'no-store'})).json();
@@ -1908,13 +1931,14 @@ async function showRunLog(id, summary){
       errorLine.textContent=result.firstError;
       output.replaceChildren(result.text.slice(0,index),errorLine,result.text.slice(index+result.firstError.length));
     }else output.textContent=result.text;
-    output.hidden=false;
+    details.hidden=false;
     output.scrollTop=0;
-    if(index>=0) output.scrollTop=errorLine.getBoundingClientRect().top-output.getBoundingClientRect().top-12;
+    revealRunError();
   }catch(error){
     if(request===runLogRequest && dialog.open) feedback.textContent=error.message || '无法读取本次日志';
   }
 }
+$('runLogDetails').ontoggle=revealRunError;
 
 $('copyRunError').onclick=async()=>{
   const summary=$('runLogErrorText');
@@ -1942,7 +1966,8 @@ function historyFeedback(message){
 $('runHistoryList').onclick=async event=>{
   const helpButton=event.target.closest('[data-startup-help-page]');
   if(helpButton){
-    nav(helpButton.dataset.startupHelpPage);
+    if(helpButton.dataset.startupHelpPage==='about') openTroubleshooting();
+    else nav(helpButton.dataset.startupHelpPage);
     return;
   }
   const button=event.target.closest('button[data-run-action]');
@@ -1950,7 +1975,7 @@ $('runHistoryList').onclick=async event=>{
   const entry=button.closest('.run-entry');
   const {run:id}=entry.dataset, {runAction:action,email}=button.dataset;
   if(action==='log'){
-    await showRunLog(id,entry.querySelector('summary .k').textContent);
+    await showRunLog(historyRuns.find(run=>Number(run.id)===Number(id)),entry.querySelector('summary .k').textContent);
     return;
   }
   if(action==='reopen'){
@@ -2032,10 +2057,10 @@ function renderHealthAccounts(items){
     const health=a.health||{}, failure=health.failure;
     const loginAction=a.taskHold?'':'<button type="button" class="ghost sm" data-health-login="'+esc(a.email)+'"'
       +(healthLoginEmail?' disabled':'')+'>'+(healthLoginEmail===a.email?'登录处理中…':'重新登录')+'</button>';
-    const feedback='<button type="button" class="ghost sm" data-feedback-run="'+Number(health.loginRun||0)
-      +'" data-feedback-type="登录问题">反馈登录问题</button>';
+    const loginSupport=record(health.loginRun)||
+      '<button type="button" class="ghost sm" data-feedback-run="0" data-feedback-type="登录问题">反馈登录问题</button>';
     const login=a.needsLogin?issueBlock('needs_login',a.taskHold?'请先在微软官网核对风险暂停，再恢复此账号。':'',
-      loginAction+record(health.loginRun)+feedback):'';
+      loginAction+loginSupport):'';
     const risk=a.taskHold?issueBlock('script_risk_paused',(HOLD_REASONS[a.taskHold]||HOLD_REASONS.unknown)+' · 手动恢复',
       record(health.riskRun)) : '';
     const failed=failure?issueBlock(failure.status,
@@ -2208,7 +2233,16 @@ function renderHome(d){
   }
 }
 
-const ACCOUNT_FILTER_IDS=['accRegion','accLoginState','accFailure','accGroup'];
+const ACCOUNT_FILTER_IDS=['accRegion','accLoginState','accFailure','accGroup','accEnabled'];
+let selectingAccounts=false, accountBulkBusy=false, visibleAccounts=[];
+const selectedAccounts=new Set();
+
+function accountBulkTargets(action){
+  return visibleAccounts.filter(a=>selectedAccounts.has(a.email) && (
+    action==='remove_selected' ||
+    (action==='relogin'?a.enabled&&!a.taskHold&&(a.needsLogin||!a.loggedIn):
+      a.enabled===(action==='disable_selected'))));
+}
 let renderedAccountCards='';
 
 function updateAccountCards(markup){
@@ -2238,8 +2272,9 @@ function updateAccountCards(markup){
   }
   cards.forEach(card=>card.remove());
   if(focused && document.activeElement!==focused){
-    const replacement=[...grid.querySelectorAll('button[data-act]')].find(button=>
-      button.dataset.email===focused.dataset.email && button.dataset.act===focused.dataset.act && !button.disabled);
+    const replacement=[...grid.querySelectorAll('button[data-act],input[data-select-account]')].find(control=>
+      control.tagName===focused.tagName && control.dataset.email===focused.dataset.email
+        && control.dataset.act===focused.dataset.act && !control.disabled);
     (replacement||$('accSearch')).focus({preventScroll:true});
   }
 }
@@ -2264,6 +2299,8 @@ function renderAccounts(acc, running){
   const region=$('accRegion').value, login=$('accLoginState').value;
   if(region) items=items.filter(a=>a.geo===region);
   if(login) items=items.filter(a=>(a.needsLogin?'required':a.loggedIn?'valid':'missing')===login);
+  const enabled=$('accEnabled').value;
+  if(enabled) items=items.filter(a=>a.enabled===(enabled==='enabled'));
   const failure=Number($('accFailure').value);
   if(failure) items=items.filter(a=>a.lastFailure>=Date.now()/1000-failure*86400);
   const sortBy=$('accSort')?$('accSort').value:'default';
@@ -2286,6 +2323,27 @@ function renderAccounts(acc, running){
     +(items.length?' · 今日合计 +'+fmt(items.reduce((sum,account)=>sum+account.points,0)):'');
   $('accEmpty').textContent=allItems.length?'没有符合筛选条件的账号。':'还没有账号。点「添加账号」，在弹出的窗口里登录一次。';
   $('btnAdd').disabled=running;
+  visibleAccounts=items;
+  const visibleEmails=new Set(items.map(a=>a.email));
+  for(const email of selectedAccounts) if(!visibleEmails.has(email)) selectedAccounts.delete(email);
+  const bulk=$('accountBulk');
+  bulk.hidden=allItems.length<2;
+  if(bulk.hidden){ selectingAccounts=false; selectedAccounts.clear(); }
+  bulk.disabled=running||accountBulkBusy;
+  bulk.setAttribute('aria-pressed',String(selectingAccounts));
+  bulk.textContent=selectingAccounts?'结束选择':'选择账号';
+  $('accountBulkPanel').hidden=!selectingAccounts;
+  const checked=selectedAccounts.size, selectAll=$('selectVisibleAccounts');
+  selectAll.disabled=running||accountBulkBusy||!items.length;
+  selectAll.checked=checked>0&&checked===items.length;
+  selectAll.indeterminate=checked>0&&checked<items.length;
+  const count=$('accountSelectionCount'), countText='已选 '+checked+' 个账号';
+  if(count.textContent!==countText) count.textContent=countText;
+  $('accountBulkActions').hidden=!checked;
+  for(const button of $('accountBulkActions').querySelectorAll('button')){
+    button.hidden=!accountBulkTargets(button.dataset.bulk).length;
+    button.disabled=running||accountBulkBusy;
+  }
   const activeFilters=ACCOUNT_FILTER_IDS.filter(id=>$(id).value).length;
   $('accountFilters').textContent=activeFilters?'筛选（'+activeFilters+'）':'筛选';
   updateAccountCards(items.map(a=>{
@@ -2294,7 +2352,9 @@ function renderAccounts(acc, running){
     const loginLabel=a.needsLogin?'重新登录':a.loggedIn?'重登':'登录';
     const sessionColor=a.loggedIn&&!a.taskHold?'var(--green)':'var(--amber)';
     return '<div class="acc'+(a.active?' cur':'')+'" data-email="'+esc(a.email)+'">'
-      +'<div class="top"><div class="av">'+esc(initial)+'</div>'
+      +'<div class="top">'+(selectingAccounts?'<input type="checkbox" data-select-account data-email="'+esc(a.email)
+        +'" aria-label="选择 '+esc(a.alias||a.email)+'"'+(selectedAccounts.has(a.email)?' checked':'')
+        +(running||accountBulkBusy?' disabled':'')+'>':'')+'<div class="av">'+esc(initial)+'</div>'
       +'<div style="min-width:0"><div class="nm">'+esc(a.alias)+(a.active?'<span class="tag">当前</span>':'')+'</div>'
       +'<div class="em">'+esc(a.email)+'<span class="account-status" style="color:'+sessionColor+'" title="'+esc(HOLD_REASONS[a.taskHold]||'')+'">'+sessionLabel+'</span></div></div></div>'
       +'<dl class="meta">'
@@ -2496,14 +2556,16 @@ async function loadSelf(){
       '<div class="srow"><span class="'+(c.ok?'sok':'sbad')+'">'+(c.ok?'✓':'✗')+'</span>'
       +'<div><div class="tt">'+esc(c.name)+'</div><div class="td">'+esc(c.detail)+'</div></div></div>').join('');
     if(STATUS && STATUS.cacheBytes!=null) $('cacheSize').textContent = (STATUS.cacheBytes/1048576).toFixed(1)+' MB';
-    const rows=[['便携版版本',d.portableVersion?'v'+d.portableVersion:'—'],['任务引擎',d.version?'v'+d.version:'—'],['应用根',d.root||''],['程序目录',d.appDir||''],['数据目录',d.dataDir||'']];
-    $('aboutBox').innerHTML=rows.map(r=>'<div class="k">'+r[0]+'</div><div class="vv">'+esc(r[1])+'</div>').join('');
+    const renderRows=rows=>rows.map(([key,value])=>'<div class="k">'+key+'</div><div class="vv">'+esc(value)+'</div>').join('');
+    $('aboutBox').innerHTML=renderRows([['便携版版本',d.portableVersion?'v'+d.portableVersion:'—'],['任务引擎',d.version?'v'+d.version:'—']]);
+    $('aboutPaths').innerHTML=renderRows([['应用根',d.root||''],['程序目录',d.appDir||''],['数据目录',d.dataDir||'']]);
     const recovery=await (await fetch('/api/update/rollback',{cache:'no-store'})).json();
     $('rollbackInfo').hidden=!recovery.from;
     $('rollbackInfo').textContent=recovery.from
       ? '可恢复至 v'+recovery.from+'。退出程序后运行 Restore-Previous.exe。':'';
     $('upgradeHistory').hidden=!recovery.history?.length;
     $('upgradeHistory').innerHTML=(recovery.history||[]).map(line=>'<li>'+esc(line)+'</li>').join('');
+    $('updateHistoryDetails').hidden=!recovery.from&&!recovery.history?.length;
   }catch(e){}
 }
 
@@ -2715,6 +2777,7 @@ function openFeedback(runId='',type='任务失败'){
   $('feedbackForm').reset();
   $('feedbackRunId').value=runId;
   $('feedbackType').value=type;
+  $('feedbackIncludeReport').checked=Boolean(runId);
   resetFeedbackPreview();
   $('feedbackDraft').value='';
   dialog.showModal();
@@ -2739,6 +2802,8 @@ function updateFeedbackLinks(){
     ?'正文较长。如果打开的草稿为空，请复制正文后粘贴。':'请检查正文和附件。GitHub Issue 公开可见。';
 }
 $('openFeedback').onclick=()=>openFeedback();
+$('allTroubleshootingLogs').onclick=()=>nav('logs');
+$('backToTroubleshooting').onclick=openTroubleshooting;
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-feedback-run]');
   if(!button) return;
@@ -3143,23 +3208,6 @@ $('btnAdd').onclick=async()=>{
   doLogin(email);
 };
 
-$('btnReloginNeeded').onclick=async()=>{
-  closeAccountBulk(true);
-  const items=(STATUS&&STATUS.accounts&&STATUS.accounts.items)||[];
-  const targets=items.filter(account=>account.enabled&&account.needsLogin);
-  if(!targets.length) return toast('没有需要重新登录的账号');
-  const button=$('btnReloginNeeded');
-  button.disabled=true;
-  try{
-    let saved=0;
-    for(const account of targets){
-      toast('请完成 '+account.email+' 的登录');
-      if(await doLogin(account.email)) saved++;
-    }
-    toast('登录成功 '+saved+'/'+targets.length+' 个账号');
-  }finally{ button.disabled=false; }
-};
-
 $('accGrid').onclick=async e=>{
   const b=e.target.closest('button[data-act]'); if(!b) return;
   const email=b.dataset.email, act=b.dataset.act;
@@ -3312,6 +3360,7 @@ async function loadBrowserPreferences(){
 
 let scriptAutomationBusy=false;
 let scriptCheckBusy=false;
+let scriptCheckBrowser=null, scriptCheckFailed=false;
 
 function renderScriptAutomation(state){
   if(scriptAutomationBusy) return;
@@ -3320,10 +3369,32 @@ function renderScriptAutomation(state){
   $('scriptOpenPage').checked=!!state?.openPage;
   $('scriptScheduled').checked=!!state?.scheduled;
   $('scriptSimulation').checked=!!state?.simulation;
+  $('scriptSimulationSummary').textContent=state?.simulation?'模拟流程 · 已开启':'模拟流程';
   $('resumeScriptTasks').hidden=!state?.hold;
   browserFeedback('scriptAutomationStatus',state?.hold ? state.hold+'，脚本已暂停。'
-    : incompatible ? `脚本版本 ${state.scriptVersion} 与面板需要的 ${state.expectedScriptVersion} 不匹配，请打开安装教程重新导入。`
     : '');
+  const browser=state?.selectedBrowser;
+  const supported=['msedge','chrome'].includes(browser) && browserSetup?.available?.[browser]!==false;
+  if(!scriptCheckBusy && browser!==scriptCheckBrowser){
+    scriptCheckBrowser=browser;
+    scriptCheckFailed=false;
+    browserFeedback('scriptConnectionFeedback','');
+  }
+  const outdated=state?.scriptVersionOk===false||state?.scriptUpdateAvailable;
+  const ready=supported&&state?.connected&&!outdated&&!scriptCheckFailed;
+  const status=!state?'正在读取脚本状态…':!supported?'请选择已安装的 Edge 或 Chrome。'
+    : BROWSER_LABELS[browser]+' · '+(outdated?'需更新助手 · '+state.scriptVersion
+      : scriptCheckFailed?'连接需检查'
+      : ready?'已连接 · '+state.scriptVersion
+      : state.lastSeen?'上次连接 · '+RUN_TIME.format(new Date(state.lastSeen*1000)):'安装及连接未确认');
+  $('scriptSelectedConnection').textContent=status;
+  $('chooseScriptBrowser').hidden=!state||supported;
+  const quick=$('scriptQuickActions'), tools=$('scriptConnectionTools'), actions=$('scriptToolActions');
+  quick.hidden=!supported||ready;
+  const parent=quick.hidden?tools:quick;
+  if(actions.parentNode!==parent) parent.append(actions);
+  actions.hidden=!supported;
+  $('participationScriptGuide').textContent=outdated?'重新安装脚本':'打开安装教程';
   const check=$('checkScriptConnection');
   if(check) check.disabled=!state || scriptCheckBusy;
   $('scriptBrowserConnections').innerHTML=['msedge','chrome'].map(channel=>{
@@ -3367,25 +3438,23 @@ function openScriptGuide(){
   loadBrowserPreferences();
 }
 
+$('chooseScriptBrowser').onclick=()=>$('browserPreference').focus();
+
 async function checkScriptConnection(){
   if(scriptCheckBusy) return;
-  const button=$('checkScriptConnection'), help=$('scriptConnectionHelp');
+  const button=$('checkScriptConnection');
   const feedback=message=>browserFeedback('scriptConnectionFeedback',message);
-  const showHelp=(label,action)=>{
-    help.textContent=label;
-    help.onclick=action;
-    help.hidden=false;
-  };
+  const state=STATUS?.scriptAutomation;
+  const browserAtStart=browserSetup?.scriptAutomation?.selectedBrowser ?? state?.selectedBrowser;
+  scriptCheckBrowser=browserAtStart;
+  scriptCheckFailed=false;
   scriptCheckBusy=true;
   button.disabled=true;
-  help.hidden=true;
   feedback('正在打开 Rewards 测试连接…');
   try{
     const started=await post('/api/browser-script/check',{});
-    if(!started.ok){
-      if(started.reason==='browser') showHelp('选择浏览器',()=>$('browserPreference').focus());
-      throw new Error(started.msg||'无法开始连接测试');
-    }
+    if(!started.ok) throw new Error(started.msg||'无法开始连接测试');
+    scriptCheckBrowser=started.browser;
     const browser=BROWSER_LABELS[started.browser]||'所选浏览器';
     feedback('正在等待 '+browser+' 中的 Rewards 助手响应…');
     const endpoint='/api/browser-script/check/'+encodeURIComponent(started.id);
@@ -3400,24 +3469,25 @@ async function checkScriptConnection(){
       }
       if(result.status==='connected'){
         feedback(browser+' 连接成功，Rewards 助手 '+result.version+' 已响应本次测试。');
-        await loadBrowserPreferences();
       }else if(result.status==='outdated'){
+        scriptCheckFailed=true;
         feedback(browser+' 的助手版本为 '+result.version+'，请重新导入 '+result.expected+'。');
-        showHelp('重新安装脚本',openScriptGuide);
       }else{
+        scriptCheckFailed=true;
         feedback(result.recentOldVersion
           ? browser+' 未响应本次测试。近期报告的脚本 '+result.recentOldVersion+' 版本较旧，请重新导入 '+result.expected+' 后再试。'
           : browser+' 未响应本次测试。请确认打开的是安装助手的浏览器个人资料，并检查 Tampermonkey 和用户脚本权限。');
-        showHelp(result.recentOldVersion?'重新安装脚本':'打开安装教程',openScriptGuide);
       }
+      await loadBrowserPreferences();
       return;
     }
     throw new Error('等待助手响应超时，请检查浏览器后重试。');
   }catch(error){
+    scriptCheckFailed=true;
     feedback(error.message||'连接测试失败，请稍后重试。');
   }finally{
     scriptCheckBusy=false;
-    button.disabled=false;
+    renderScriptAutomation(browserSetup?.scriptAutomation||state);
   }
 }
 
@@ -3477,6 +3547,7 @@ $('browserPreference').onchange=async event=>{
     const result=await post('/api/browser/preferences',{browser});
     if(!result.ok) throw new Error(result.msg||'无法保存浏览器选择');
     browserSetup.browser=browser;
+    await loadBrowserPreferences();
     browserFeedback('browserPreferenceFeedback','已保存浏览器选择。');
   }catch(error){
     browserFeedback('browserPreferenceFeedback',error.message||'无法保存浏览器选择，请重试。');
@@ -3718,13 +3789,6 @@ document.getElementById('setTabs').onclick=e=>{
   document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===t.dataset.tab));
 };
 
-function closeAccountBulk(restoreFocus=false){
-  const bulk=$('accountBulk');
-  if(!bulk.open) return;
-  bulk.open=false;
-  if(restoreFocus) bulk.querySelector('summary').focus();
-}
-
 function setAccountFiltersOpen(open){
   $('accountFilters').setAttribute('aria-expanded',String(open));
   $('accountFilterFields').hidden=!open;
@@ -3736,23 +3800,56 @@ $('accountFilterFields').onkeydown=event=>{
   setAccountFiltersOpen(false);
   $('accountFilters').focus();
 };
-$('accountBulk').onkeydown=event=>{
-  if(event.key==='Escape') closeAccountBulk(true);
-};
-document.addEventListener('click',event=>{
-  if(!$('accountBulk').contains(event.target)) closeAccountBulk();
-});
+function refreshAccountCards(){
+  if(STATUS) renderAccounts(STATUS.accounts,STATUS.running);
+}
 
-document.querySelectorAll('[data-bulk]').forEach(b=>{
-  b.onclick = async () => {
-    closeAccountBulk(true);
-    const act = b.dataset.bulk;
-    const label = {enable_all:'全部启用', disable_all:'全部停用', remove_disabled:'清理停用'}[act] || act;
-    const d = await post('/api/accounts/bulk', {action: act});
-    toast(d.ok ? (label + '：' + (d.changed||0) + ' 个') : (d.msg||'操作失败'));
-    tick();
-  };
-});
+$('accountBulk').onclick=()=>{
+  selectingAccounts=!selectingAccounts;
+  selectedAccounts.clear();
+  refreshAccountCards();
+};
+$('selectVisibleAccounts').onchange=event=>{
+  selectedAccounts.clear();
+  if(event.target.checked) visibleAccounts.forEach(account=>selectedAccounts.add(account.email));
+  refreshAccountCards();
+};
+$('accGrid').onchange=event=>{
+  const control=event.target.closest('input[data-select-account]');
+  if(!control) return;
+  if(control.checked) selectedAccounts.add(control.dataset.email);
+  else selectedAccounts.delete(control.dataset.email);
+  refreshAccountCards();
+};
+$('accountBulkActions').onclick=async event=>{
+  const button=event.target.closest('[data-bulk]');
+  if(!button || accountBulkBusy || STATUS?.running) return;
+  const action=button.dataset.bulk, label=button.textContent;
+  const targets=accountBulkTargets(action);
+  if(!targets.length) return;
+  accountBulkBusy=true;
+  refreshAccountCards();
+  try{
+    if(action==='remove_selected'){
+      const yes=await dialog({title:'删除所选账号',desc:'确定移除选中的 '+targets.length+' 个账号？移除后它们将退出任务和定时计划。',input:false,ok:'确认删除'});
+      if(!yes) return;
+    }
+    if(action==='relogin'){
+      let saved=0;
+      for(const account of targets){
+        if(await doLogin(account.email,'/api/accounts/login',toast,true)) saved++;
+      }
+      toast('登录成功 '+saved+'/'+targets.length+' 个账号');
+    }else{
+      const result=await post('/api/accounts/bulk',{action,emails:targets.map(account=>account.email)});
+      if(!result.ok) throw new Error(result.msg||'操作失败');
+      toast(label+'：'+result.changed+' 个');
+      if(action==='remove_selected') selectedAccounts.clear();
+    }
+    await tick();
+  }catch(error){ toast(error.message||'操作失败'); }
+  finally{ accountBulkBusy=false; refreshAccountCards(); }
+};
 
 $('accSearch').oninput = () => { if(STATUS) renderAccounts(STATUS.accounts, STATUS.running); };
 $('accSort').onchange = () => { if(STATUS) renderAccounts(STATUS.accounts, STATUS.running); };
