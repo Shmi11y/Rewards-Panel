@@ -435,4 +435,4 @@ Rewards 面板采用 MIT 许可。[本项目许可证](LICENSE)
 ## 致谢
 
 - 感谢 @notbesttime 提供余额同步和助手登录检查的复现步骤、实测数据与修复建议。
-- 感谢 啊锋vei 提供任务中断的报错日志，帮助定位 Patchright 读取空证书详情的问题。
+- 感谢来自 bilibili 的用户啊锋vei 提供任务中断的报错日志，帮助定位 Patchright 读取空证书详情的问题。
