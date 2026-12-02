@@ -912,30 +912,53 @@ _balance_lock = threading.Lock()
 _balance_jobs: dict[str, dict] = {}
 
 
+def _expire_balance_syncs() -> None:
+    now = time.monotonic()
+    for email, job in _balance_jobs.items():
+        if job["state"] == "syncing" and now >= job["deadline"]:
+            _balance_jobs[email] = {"state": "failed", "message": balance.TIMEOUT_MESSAGE}
+
+
 def start_balance_sync() -> dict:
     accounts = acct.load()
     email = accounts.get("active")
     if not email:
         return {"ok": False, "msg": "请先选择账号"}
     with _balance_lock:
+        _expire_balance_syncs()
         if any(job["state"] == "syncing" for job in _balance_jobs.values()):
             return {"ok": False, "msg": "已有余额同步正在进行"}
-        _balance_jobs[email] = {"state": "syncing"}
+        job = {"state": "syncing", "deadline": time.monotonic() + balance.QUERY_TIMEOUT + 10}
+        _balance_jobs[email] = job
 
     def worker() -> None:
         try:
             points = balance.read(SESSION_DB, email, root=ROOT, data=DATA_DIR, browser_root=BROWSER_ROOT)
-            now = time.time()
-            balance.save(DATA_DIR, email, points, now, "online")
-            result = {"state": "ready", "balance": points, "at": now}
+            with _balance_lock:
+                _expire_balance_syncs()
+                if _balance_jobs.get(email) is not job:
+                    return
+                now = time.time()
+                balance.save(DATA_DIR, email, points, now, "online")
+                _balance_jobs[email] = {"state": "ready", "balance": points, "at": now}
+            return
         except ValueError as error:
-            result = {"state": "failed", "message": str(error) if type(error) is ValueError else "无法读取登录会话"}
-        except (OSError, sqlite3.Error, TypeError, AttributeError):
-            result = {"state": "failed", "message": "无法读取登录会话，请重试"}
+            message = str(error) if type(error) is ValueError else "无法读取登录会话"
+        except Exception as error:
+            print(f"[balance] sync failed: {type(error).__name__}", file=sys.stderr)
+            message = "余额同步未完成，请稍后重试"
         with _balance_lock:
-            _balance_jobs[email] = result
+            _expire_balance_syncs()
+            if _balance_jobs.get(email) is job:
+                _balance_jobs[email] = {"state": "failed", "message": message}
 
-    threading.Thread(target=worker, daemon=True).start()
+    try:
+        threading.Thread(target=worker, daemon=True).start()
+    except RuntimeError:
+        with _balance_lock:
+            if _balance_jobs.get(email) is job:
+                _balance_jobs[email] = {"state": "failed", "message": "无法启动余额同步，请稍后重试"}
+        return {"ok": False, "msg": "无法启动余额同步，请稍后重试"}
     return {"ok": True}
 
 
@@ -1187,7 +1210,9 @@ def build_status() -> dict:
             row["health"]["failure"] = {"runId": run["id"], "at": run["finishedAt"] or run["startedAt"],
                                         "status": result["status"], "reason": result.get("phase") or run["reason"]}
     with _balance_lock:
-        synced = dict(_balance_jobs.get(accounts.get("active"), {}))
+        _expire_balance_syncs()
+        synced = {key: value for key, value in _balance_jobs.get(accounts.get("active"), {}).items()
+                  if key != "deadline"}
     try:
         notices = run_history.read_notifications(DATA_DIR)
     except (OSError, sqlite3.Error):

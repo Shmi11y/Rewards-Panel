@@ -2,19 +2,19 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v0.1.35
+## 下载 v0.1.36
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.35/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.35/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.35/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.36/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.36/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.36/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-v0.1.35 修复任务引擎在采集 TLS 证书详情时可能崩溃的问题。已安装油猴脚本的用户可通过应用教程更新到助手 1.2.2。 [从旧版覆盖升级](#从旧版覆盖升级)
+v0.1.36 修复余额同步超时或出错后可能一直显示「同步中…」的问题。失败后可重试，上次同步成功的余额会保留。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 ![Rewards 面板总览，显示积分余额、账号健康、最近运行和定时状态](docs/home-overview.png)
 
@@ -99,11 +99,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.35 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.35.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.36 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.36.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.35 rewards-panel:local
+   docker tag rewards-panel:0.1.36 rewards-panel:local
    docker compose up -d --no-build
    ```
 

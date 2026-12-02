@@ -7,8 +7,12 @@ import sqlite3
 import subprocess
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryFile
 
 import run_history
+
+QUERY_TIMEOUT = 75
+TIMEOUT_MESSAGE = "微软余额查询超时，请稍后重试"
 
 
 def recent(data: Path) -> dict:
@@ -52,13 +56,18 @@ def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) ->
     channel = run_history.engine_browser_channel(data, paths)
     env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(browser_root)}
     try:
-        result = subprocess.run([str(node), str(helper), paths.get(channel, "")], cwd=root, env=env,
-                                input=states[0][0], capture_output=True, encoding="utf-8", errors="replace",
-                                timeout=75, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # On Windows, a child keeping an output pipe open can block timeout cleanup.
+        with TemporaryFile(mode="w+b") as output:
+            result = subprocess.run([str(node), str(helper), paths.get(channel, "")], cwd=root, env=env,
+                                    input=states[0][0], stdout=output, stderr=subprocess.DEVNULL,
+                                    encoding="utf-8", errors="replace", timeout=QUERY_TIMEOUT,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            output.seek(0)
+            raw = output.read(4096) if result.returncode == 0 else b""
     except subprocess.TimeoutExpired:
-        raise ValueError("微软余额查询超时，请稍后重试") from None
+        raise ValueError(TIMEOUT_MESSAGE) from None
     try:
-        reply = json.loads(result.stdout) if result.returncode == 0 else {}
+        reply = json.loads(raw.decode("utf-8"))
     except ValueError:
         reply = {}
     if not isinstance(reply, dict):
@@ -68,11 +77,12 @@ def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) ->
         return points
     messages = {
         "needs_login": "微软要求重新登录，请在账号页重新登录后再同步",
-        "timeout": "微软余额查询超时，请稍后重试",
+        "timeout": TIMEOUT_MESSAGE,
         "network": "网络或微软服务暂不可用，请稍后重试",
         "browser": "无法启动余额查询浏览器，请检查浏览器设置或安装备用 Chromium",
         "session": "无法读取登录会话，请重新登录",
         "verification": "微软要求完成验证，请在微软 Rewards 页面检查",
         "no_balance": "微软未返回可确认的余额，请在微软 Rewards 页面检查",
     }
-    raise ValueError(messages.get(reply.get("error"), "余额查询未完成，请稍后重试"))
+    error = reply.get("error")
+    raise ValueError(messages.get(error if isinstance(error, str) else "", "余额查询未完成，请稍后重试"))
