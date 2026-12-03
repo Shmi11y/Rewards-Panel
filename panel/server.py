@@ -1527,7 +1527,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     result = {"ok": True, **run_history.read_log(DATA_DIR, run, LOG_DIR)}
                     result["text"] = RE_ANSI.sub("", result["text"])
-                    result.update(exitCode=run["exitCode"], reason=run["reason"])
+                    result.update(exitCode=run["exitCode"], reason=run["reason"],
+                                  networkHelp=run_history.network_error_hint(result["firstError"]))
                 except OSError:
                     result = {"ok": False, "msg": "无法读取本次日志"}
             self._send(200 if run else 404, json.dumps(result, ensure_ascii=False).encode("utf-8"),

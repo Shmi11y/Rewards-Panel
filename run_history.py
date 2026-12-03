@@ -830,11 +830,27 @@ def read(data: Path, *, latest: bool = False, run_id: int | None = None) -> list
 LOG_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 LOG_ERROR = re.compile(r"^(?:\[[^\]\n]+\]\s+){2}(?:\[ERROR\]|ERROR\b)"
                        r"|^(?:(?:[A-Za-z]*Error|Error \[ERR_[A-Z_]+\]):\s|browserType\.launch:)", re.I)
+NETWORK_ERROR_HINTS = (
+    (re.compile(r"\b(?:ERR_PROXY_AUTH_(?:REQUESTED|UNSUPPORTED)|ERR_INVALID_AUTH_CREDENTIALS)\b"
+                r"|\b407\s+Proxy Authentication Required\b", re.I),
+     "代理要求身份验证。请核对代理客户端或账号代理设置中的认证信息。"),
+    (re.compile(r"\bERR_(?:PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|NO_SUPPORTED_PROXIES|"
+                r"PROXY_UNABLE_TO_CONNECT_TO_DESTINATION|SOCKS_CONNECTION_(?:FAILED|HOST_UNREACHABLE))\b", re.I),
+     "浏览器无法通过代理建立连接。请检查代理客户端是否在线，以及账号设置中的代理地址和端口是否正确。"),
+    (re.compile(r"\b(?:ERR_CERT_[A-Z_]+|ERR_PROXY_CERTIFICATE_INVALID|ERR_SSL_[A-Z_]+|SELF_SIGNED_CERT_IN_CHAIN|"
+                r"DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|"
+                r"CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID)\b", re.I),
+     "浏览器无法验证连接的证书。请检查系统时间；若代理正在检查 HTTPS，请联系代理服务或网络管理员。"),
+)
 
 
 def _log_error(line: str) -> str | None:
     text = LOG_ANSI.sub("", line).strip("\r\n")
     return text[:4096] if LOG_ERROR.match(text) else None
+
+
+def network_error_hint(error: str | None) -> str | None:
+    return next((hint for pattern, hint in NETWORK_ERROR_HINTS if pattern.search(error or "")), None)
 
 
 def read_log(data: Path, run: dict, daily_logs: Path) -> dict:

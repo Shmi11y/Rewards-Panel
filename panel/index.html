@@ -163,6 +163,8 @@
   #taskConfig:disabled{opacity:.6}
   .history-card+.history-card,#browserPreferenceCard,#scriptModeSetup{margin-top:18px}
   .history-card summary{cursor:pointer}
+  .history-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-bottom:14px}
+  .history-heading h2{margin:0}
   .history-results{overflow:auto}
   #notificationList{display:grid;gap:8px;margin-top:14px}
   .notice-row{width:100%;display:block;text-align:left;white-space:normal;padding:10px 13px}
@@ -679,7 +681,10 @@
 
       <section data-page="history">
         <div class="card history-card">
-          <h2>最近 7 天的运行记录</h2>
+          <div class="history-heading">
+            <h2>最近 7 天的运行记录</h2>
+            <button type="button" class="ghost sm" id="openLiveTaskLogs">查看实时任务日志</button>
+          </div>
           <div class="history-filters" id="historyFilters" role="group" aria-label="筛选运行记录">
             <label class="history-filter">账号 <select id="historyAccount"><option value="">全部账号</option></select></label>
             <label class="history-filter">模式 <select id="historyMode">
@@ -722,7 +727,7 @@
 
       <section data-page="logs">
         <div class="card">
-          <div class="inline" style="margin-bottom:12px"><button class="ghost sm" id="backToTroubleshooting">返回高级排查</button></div>
+          <div class="inline" style="margin-bottom:12px"><button type="button" class="ghost sm" id="backFromLogs">返回高级排查</button></div>
           <div class="toolbar" style="margin-bottom:12px">
             <select id="logSource" class="tin" aria-label="日志来源" style="width:132px">
               <option value="task">任务日志</option><option value="startup">启动日志</option>
@@ -1129,6 +1134,7 @@
   <div class="run-startup-help" id="runLogError" hidden>
     <strong>错误摘要</strong>
     <pre class="run-log-error" id="runLogErrorText"></pre>
+    <p class="sub" id="runLogNetworkHelp" hidden></p>
     <button class="ghost sm" id="copyRunError">复制错误摘要</button>
     <span class="sub" id="copyRunErrorStatus" role="status"></span>
   </div>
@@ -1544,10 +1550,11 @@ function dialog(opt){
   });
 }
 
-function nav(page){
+function nav(page, logsFrom='about'){
   PAGE=page;
+  const navPage=page==='logs'?logsFrom:page;
   document.querySelectorAll('.navitem').forEach(n=>{
-    const active=n.dataset.nav===(page==='logs'?'about':page);
+    const active=n.dataset.nav===navPage;
     n.classList.toggle('on',active);
     if(active) n.setAttribute('aria-current','page');
     else n.removeAttribute('aria-current');
@@ -1558,7 +1565,15 @@ function nav(page){
   document.querySelector('.content').scrollTop=0;
   if(page==='settings') loadConfig();
   if(page==='participation'&&STATUS?.app?.platform==='windows') loadBrowserPreferences();
-  if(page==='logs') loadLogs();
+  if(page==='logs'){
+    const back=$('backFromLogs');
+    back.textContent=logsFrom==='history'?'返回运行记录':'返回高级排查';
+    back.onclick=logsFrom==='history'?()=>{
+      nav('history');
+      $('openLiveTaskLogs').focus();
+    }:openTroubleshooting;
+    loadLogs();
+  }
   if(page==='history'){ loadRunHistory(); if($('pointsDetail').open) loadDetail(); }
   if(page==='about'){
     loadSelf();
@@ -1917,6 +1932,8 @@ async function showRunLog(run, summary){
     if(code) $('runLogMeta').textContent=summary+' · '+code;
     if(result.firstError||result.reason||(code&&result.exitCode!==0)){
       $('runLogErrorText').textContent=[code,result.reason,result.firstError].filter(Boolean).join('\n');
+      $('runLogNetworkHelp').textContent=result.networkHelp||'';
+      $('runLogNetworkHelp').hidden=!result.networkHelp;
       $('runLogError').hidden=false;
     }
     if(!result.text){
@@ -2803,7 +2820,15 @@ function updateFeedbackLinks(){
 }
 $('openFeedback').onclick=()=>openFeedback();
 $('allTroubleshootingLogs').onclick=()=>nav('logs');
-$('backToTroubleshooting').onclick=openTroubleshooting;
+$('openLiveTaskLogs').onclick=()=>{
+  if($('logSource').value!=='task'){
+    $('logSource').value='task';
+    LOGS=[];
+    renderLogs();
+  }
+  nav('logs','history');
+  $('backFromLogs').focus();
+};
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-feedback-run]');
   if(!button) return;

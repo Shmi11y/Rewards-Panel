@@ -6,6 +6,20 @@ const REWARDS_INFO = 'https://rewards.bing.com/api/getuserinfo';
 const BING_INFO = 'https://www.bing.com/rewards/panelflyout/getuserinfo?channel=BingFlyout&partnerId=BingRewards';
 const MAX_RESPONSE_BYTES = 2_000_000;
 
+function networkError(error) {
+    const message = error?.message || '';
+    if (/\b(?:ERR_PROXY_AUTH_(?:REQUESTED|UNSUPPORTED)|ERR_INVALID_AUTH_CREDENTIALS)\b/i.test(message)) {
+        return 'proxy_auth';
+    }
+    if (/\bERR_(?:PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|NO_SUPPORTED_PROXIES|PROXY_UNABLE_TO_CONNECT_TO_DESTINATION|SOCKS_CONNECTION_(?:FAILED|HOST_UNREACHABLE))\b/i.test(message)) {
+        return 'proxy_connection';
+    }
+    if (/\bERR_(?:CERT_[A-Z_]+|PROXY_CERTIFICATE_INVALID|SSL_[A-Z_]+)\b/i.test(message)) {
+        return 'certificate';
+    }
+    return error?.name === 'TimeoutError' ? 'timeout' : 'network';
+}
+
 function loginOutcome(address) {
     const {hostname, pathname} = new URL(address);
     const login = hostname === 'login.live.com' || hostname === 'login.microsoftonline.com';
@@ -22,12 +36,13 @@ async function readRewardsBalance(page) {
         try {
             const response = await page.goto(url, {waitUntil: 'domcontentloaded', timeout});
             if (!response) return {error: 'network'};
+            if (response.status() === 407) return {error: 'proxy_auth'};
             const error = loginOutcome(response.url());
             if (error) return {error};
             if (response.status() === 401) return {error: 'needs_login'};
             return {response};
         } catch (error) {
-            return {error: error.name === 'TimeoutError' ? 'timeout' : 'network'};
+            return {error: networkError(error)};
         }
     }
 
@@ -39,7 +54,9 @@ async function readRewardsBalance(page) {
     let error = 'no_balance';
     for (const [url, key] of [[REWARDS_INFO, 'dashboard'], [BING_INFO, 'flyoutResult']]) {
         result = await navigate(url);
-        if (result.error === 'needs_login' || result.error === 'verification') return result;
+        if (['needs_login', 'verification', 'proxy_auth', 'proxy_connection', 'certificate'].includes(result.error)) {
+            return result;
+        }
         if (result.error || result.response.status() >= 500) {
             if (error !== 'timeout') error = result.error || 'network';
             continue;
