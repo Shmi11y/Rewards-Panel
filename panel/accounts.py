@@ -36,6 +36,7 @@ from tempfile import TemporaryDirectory
 import account_holds
 import run_history
 from panel import balance
+from panel.task_log import ACTIVITY_RESPONSE, POINTS_RESULT
 
 ROOT = Path(os.environ.get("REWARDS_APP_ROOT") or Path(__file__).resolve().parent.parent)
 DATA_DIR = Path(os.environ.get("REWARDS_DATA_DIR") or ROOT / "data")
@@ -102,7 +103,6 @@ def unprotect(token: str) -> str:
 
 
 RE_LOG_ACCOUNT = re.compile(r"\[([A-Za-z0-9._%+-]{1,20}\*{2,8})\]")
-RE_GAIN = re.compile(r"pointsGained=(\d+) \| currentBalance=(\d+)")
 RE_BALANCE = re.compile(r"\| (?:currentBalance|当前余额|现余额)=(\d+)(?=\s|$)")
 
 _lock = threading.Lock()
@@ -425,8 +425,10 @@ def _points_by_mask() -> tuple[dict, int | None]:
         return out, balance
     with open(log, "r", encoding="utf-8", errors="ignore") as fh:
         for line in fh:
+            if ACTIVITY_RESPONSE.search(line):
+                continue
             m = RE_LOG_ACCOUNT.search(line)
-            g = RE_GAIN.search(line)
+            g = POINTS_RESULT.search(line)
             if g:
                 balance = int(g.group(2))
                 if m:

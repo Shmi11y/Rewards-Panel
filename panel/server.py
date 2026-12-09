@@ -74,6 +74,7 @@ import run_history
 import diagnostics
 import updates
 from panel import browser_script
+from panel.task_log import ACTIVITY_RESPONSE, POINTS_RESULT
 from windows_notifications import REWARDS_DASHBOARD, valid_run_id
 
 NODE = run_history.node_path(ROOT)
@@ -978,7 +979,11 @@ def take_window_run() -> int | None:
 
 RE_TS = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.\d+ ")
 RE_TITLE = re.compile(r'标题="([^"]*)"')
-RE_GAIN = re.compile(r"(?:pointsGained|获得积分)=(\d+)\s*\|\s*(?:currentBalance|当前余额|现余额)=(\d+)")
+RE_TASK_STREAM = re.compile(r"\[([^\[\]]+)\]\s+\[(?:DEBUG|INFO|WARN|ERROR)\]\s+(MOBILE|DESKTOP)\b")
+RE_OFFER_ID = re.compile(r"\|\s*offerId=([^\s|]+)")
+RE_UNCREDITED_URL = re.compile(
+    r"\[WARN\]\s+(?:MOBILE|DESKTOP)\s+\[URL-REWARD\] UrlReward 未获得积分\b.*?\|\s*expected=(\d+)\b"
+)
 RE_BALANCE = re.compile(r"(?:currentBalance|当前余额|现余额|可用积分)\s*(?:=|:)\s*(\d+)")
 RE_QUOTA = re.compile(r"今日可赚取 \| 移动端: (\d+) \| 浏览器: (\d+) \| App: (\d+)")
 RE_PHASE = re.compile(r"\[(DAILY-SET|MORE-PROMOTIONS|SEARCH|LOGIN|BOOTSTRAP|PUNCH)[^\]]*\]\s*(.*)")
@@ -1028,32 +1033,49 @@ def parse_log() -> dict:
     errors: list[str] = []
     balance = start_balance = quota = None
     phase = "运行中"
-    pending_title = ""
+    pending_titles = {}
+    offer_titles = {}
     count = 0
 
     with open(path, "r", encoding="utf-8", errors="ignore") as fh:
         for line in fh:
             count += 1
+            line = RE_ANSI.sub("", line)
             ts = RE_TS.match(line)
             stamp = ts.group(1)[11:] if ts else ""
 
-            m = RE_TITLE.search(line)
-            if m:
-                pending_title = m.group(1)
+            stream_match = RE_TASK_STREAM.search(line)
+            stream = stream_match.groups() if stream_match else None
+            offer_match = RE_OFFER_ID.search(line)
+            offer = offer_match.group(1) if offer_match else None
+            title_match = RE_TITLE.search(line)
+            if title_match:
+                title = title_match.group(1)
+                pending_titles[stream] = (offer, title)
+                if offer:
+                    offer_titles[stream, offer] = title
 
-            m = RE_GAIN.search(line)
-            if m:
+            m = POINTS_RESULT.search(line)
+            if m and not ACTIVITY_RESPONSE.search(line):
                 gained, bal = int(m.group(1)), int(m.group(2))
                 if start_balance is None:
                     start_balance = bal - gained
                 balance = bal
-                title = pending_title
-                if not title:
-                    t = RE_TAG.search(line)
-                    title = TAG_NAMES.get(t.group(1), "") if t else ""
-                actions.append({"time": stamp, "title": title or "未命名活动",
+                tag_match = RE_TAG.search(line)
+                tag = tag_match.group(1) if tag_match else None
+                pending_offer, title = pending_titles.get(stream, (None, ""))
+                if offer:
+                    title = offer_titles.pop((stream, offer), "") or (title if pending_offer == offer else "")
+                    if pending_offer == offer:
+                        pending_titles.pop(stream, None)
+                else:
+                    pending_titles.pop(stream, None)
+                title = title or TAG_NAMES.get(tag, "未命名活动")
+                actions.append({"time": stamp, "title": title,
                                 "points": gained, "balance": bal})
-                pending_title = ""
+                uncredited = RE_UNCREDITED_URL.search(line)
+                if uncredited and gained == 0 and (expected := int(uncredited.group(1))) > 0:
+                    errors.append(f"{stamp} {title[:80]}：预期 +{expected} 分，实际 +0 分，积分未到账。".lstrip())
 
             m = RE_QUOTA.search(line)
             if m:
