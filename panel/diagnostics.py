@@ -30,7 +30,7 @@ DOWNLOAD_COMPONENTS = {
 }
 FAILURE_STAGES = ("WebView2 配置失败", "Chromium 配置失败", "启动失败")
 RUN_SOURCES = {"manual": "手动", "daily": "定时", "boot": "开机"}
-RUN_STATUSES = {"failed": "失败", "partial": "部分失败", "interrupted": "中断",
+RUN_STATUSES = {"failed": "失败", "partial": "部分完成", "interrupted": "中断",
                 "script_unclaimed": "脚本未接手", "script_risk_paused": "风险暂停"}
 ACCOUNT_STATUSES = {
     "success": "成功", "failed": "失败", "needs_login": "需重新登录",

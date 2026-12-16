@@ -2,19 +2,21 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v0.1.38
+## 下载 v0.1.39
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.38/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.38/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.38/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.39/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.39/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.39/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-v0.1.38 修复积分明细重复显示。预期有积分却得了 0 分的活动，可在「运行记录 → 积分明细与异常」查看提示。 [从旧版覆盖升级](#从旧版覆盖升级)
+v0.1.39 在仪表板连接中断时自动重试。已取得积分但任务中断时，运行记录显示「部分完成」。 [从旧版覆盖升级](#从旧版覆盖升级)
+
+如果提示 TLS 握手中断，可在「关于 → 诊断与反馈 → 网络检查与直连」测试三个站点的 HTTPS 连接。检测不带账号和账号代理。全自动任务直连默认关闭，开启后从下次任务起对所有账号生效，会跳过账号代理和常规系统代理，可能暴露真实出口 IP。它不修改系统设置，无法控制 TUN 或网关转发。
 
 ![Rewards 面板总览，显示积分余额、账号健康、最近运行和定时状态](docs/home-overview.png)
 
@@ -99,11 +101,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.38 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.38.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.39 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.39.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.38 rewards-panel:local
+   docker tag rewards-panel:0.1.39 rewards-panel:local
    docker compose up -d --no-build
    ```
 

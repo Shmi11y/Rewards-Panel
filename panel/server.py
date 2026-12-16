@@ -839,6 +839,21 @@ def set_browser_preference(value) -> dict:
     return set_config("browserChannel", "" if value == "default" else value)
 
 
+def check_task_network() -> dict:
+    if not NODE or not NODE.is_file():
+        return {"ok": False, "msg": "任务运行环境不可用"}
+    try:
+        process = subprocess.run(
+            [str(NODE), str(ROOT / "task-network.cjs")], cwd=ROOT,
+            env=run_history.task_network_env(DATA_DIR, os.environ),
+            capture_output=True, timeout=10, check=True, creationflags=run_history.NO_WINDOW)
+        return {"ok": True, "checks": json.loads(process.stdout)}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "msg": "网络检查超时，请检查网络和代理设置"}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"ok": False, "msg": "无法运行网络检查，请检查任务引擎是否完整"}
+
+
 def selftest() -> dict:
     checks = []
     ok, detail = _node_version()
@@ -1579,7 +1594,7 @@ class Handler(BaseHTTPRequestHandler):
                        "application/json; charset=utf-8")
             return
         if self.path.startswith("/api/prefs"):
-            self._send(200, json.dumps(get_prefs(), ensure_ascii=False).encode("utf-8"),
+            self._send(200, json.dumps({**get_prefs(), "taskDirect": run_history.task_direct(DATA_DIR)}, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
         if self.path.startswith("/api/actions"):
@@ -1853,6 +1868,17 @@ class Handler(BaseHTTPRequestHandler):
             result = start_balance_sync()
         elif self.path == "/api/logs/prune":
             result = prune_old_logs()
+        elif self.path == "/api/network/check":
+            result = check_task_network()
+        elif self.path == "/api/network/direct":
+            if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
+                result = {"ok": False, "msg": "无效的直连设置"}
+            else:
+                try:
+                    save_prefs({"taskDirect": body["enabled"]})
+                    result = {"ok": True}
+                except OSError:
+                    result = {"ok": False, "msg": "直连设置保存失败"}
         elif self.path == "/api/prefs":
             result = set_prefs(body)
         elif self.path == "/api/accounts/bulk":

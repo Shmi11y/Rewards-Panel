@@ -5,7 +5,10 @@ const { isMainThread } = require('node:worker_threads');
 if (isMainThread) {
     const dataDir = path.resolve(process.env.REWARDS_DATA_DIR || path.join(__dirname, 'data'));
     const originalDir = process.cwd();
+    const direct = process.env.REWARDS_TASK_DIRECT === '1';
+    const network = require('./task-network.cjs');
     const loader = require('./app/dist/util/Load.js');
+    network.installRecovery(require('./app/dist/browser/BrowserFunc.js').default);
     const validator = require('./app/dist/util/Validator.js');
     const { installGuards, isHeld } = require('./account-guard.cjs');
 
@@ -49,6 +52,7 @@ if (isMainThread) {
         let eligible;
         try {
             eligible = loader.loadAccounts();
+            if (direct) eligible = network.directAccounts(eligible);
         } finally {
             validator.validateAccounts = validateAccounts;
         }
@@ -60,6 +64,10 @@ if (isMainThread) {
         const { chromium } = require('./app/node_modules/patchright');
         const launch = chromium.launch.bind(chromium);
         chromium.launch = async (options = {}) => {
+            if (direct) {
+                options = {...options, args: [...(options.args || []), '--no-proxy-server']};
+                delete options.proxy;
+            }
             const channel = ['chrome', 'msedge'].includes(options.channel) ? options.channel : 'chromium';
             const useSystemPath = paths && channel !== 'chromium' && !options.executablePath;
             try {

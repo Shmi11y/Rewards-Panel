@@ -7,6 +7,12 @@ $ErrorActionPreference = 'Stop'
 $bundle = [IO.Directory]::CreateTempSubdirectory('rewards-smoke-').FullName
 Expand-Archive -LiteralPath $Package -DestinationPath $bundle
 $root = Join-Path $bundle 'RewardsPanel'
+Push-Location $root
+try {
+    Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot 'smoke-network.cjs') | & ./app/node.exe -
+    if ($LASTEXITCODE) { throw 'Dashboard recovery test failed' }
+}
+finally { Pop-Location }
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $root 'browser'
 if ($BrowserCache) {
     Copy-Item -LiteralPath $BrowserCache -Destination $env:PLAYWRIGHT_BROWSERS_PATH -Recurse

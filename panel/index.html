@@ -800,6 +800,14 @@
               <div class="inline card-actions">
                 <button class="primary" id="openFeedback">提交反馈</button>
               </div>
+              <details class="disclosure card-actions" id="networkTools">
+                <summary>网络检查与直连</summary>
+                <p class="sub">检查本机到 Rewards、必应和微软登录页的 HTTPS 连接。不使用账号或账号代理，能连接不代表登录成功。</p>
+                <button class="ghost" id="checkNetwork">检查网络</button>
+                <div id="networkResult" class="sub" style="white-space:pre-line" role="status"></div>
+                <label class="inline card-actions"><input type="checkbox" id="taskDirect">全自动任务直连</label>
+                <p class="sub">下次任务起对所有账号生效，跳过账号代理和常规系统代理，网站可能看到你的真实出口 IP。不会更改系统设置，也无法绕过 TUN 或网关转发。</p>
+              </details>
               <details class="disclosure card-actions" id="advancedTroubleshooting">
                 <summary>高级排查</summary>
                 <div id="selfBox"><div class="empty">读取中</div></div>
@@ -1608,7 +1616,7 @@ const RUN_TRIGGERS={manual:'手动启动',daily:'定时触发',boot:'开机触�
   page:'打开页面自动开始',catch_up:'定时补跑',retry:'定时重试'};
 const RUN_MODES={reminder:'手动模式',automatic:'全自动模式',browser:'油猴脚本模式'};
 const RUN_STATUSES={
-  running:'运行中',started:'运行中',pending:'等待运行',success:'已完成',partial:'部分失败',failed:'失败',needs_login:'需重新登录',
+  running:'运行中',started:'运行中',pending:'等待运行',success:'已完成',partial:'部分完成',failed:'失败',needs_login:'需重新登录',
   script_waiting:'等待脚本接手',script_unclaimed:'脚本未接手',script_running:'运行中',
   script_paused:'手动暂停',script_risk_paused:'风险暂停',script_simulated:'模拟完成',
   restricted:'异常已暂停',held:'暂停已跳过',skipped:'已跳过',reminded:'已记录提醒',assisted:'浏览器辅助',stopped:'已停止',interrupted:'已中断',not_run:'未运行',unknown:'结果未知'
@@ -1804,7 +1812,7 @@ function renderRunHistory(target=null){
       const label=action==='login'?'重新登录':'单独重试';
       const button=action ? '<button class="ghost sm" data-run-action="'+action+'" data-email="'
         +esc(account.email)+'"'+(historyActionPending?' disabled':'')+'>'+label+'</button>' : '';
-      return '<tr><td>'+esc(account.email)+'</td><td>'+runBadge(account.status)+'</td><td>'
+      return '<tr><td>'+esc(account.email)+'</td><td>'+runBadge(account.status==='failed' && account.points>0 ? 'partial' : account.status)+'</td><td>'
         +esc(accountPointsResult(account))+'</td><td>'+esc(HOLD_REASONS[account.restriction]||account.phase||'')
         +(account.phase&&button?' ':'')+button+'</td></tr>';
     }).join('');
@@ -3011,6 +3019,30 @@ $('fmSave').onclick=async()=>{
   toast('已保存'); tick();
 };
 
+$('checkNetwork').onclick=async function(){
+  const output=$('networkResult');
+  this.disabled=true;
+  output.textContent='正在检查三个站点…';
+  try{
+    const result=await post('/api/network/check');
+    output.textContent=result.ok ? result.checks.join('\n') : result.msg;
+  }catch{ output.textContent='无法连接面板，请稍后重试。'; }
+  finally{ this.disabled=false; }
+};
+$('taskDirect').onchange=async function(){
+  const enabled=this.checked;
+  if(enabled && !confirm('所有全自动任务将跳过账号和常规系统代理，可能暴露真实出口 IP。确认开启直连？')){
+    this.checked=false;
+    return;
+  }
+  this.disabled=true;
+  try{
+    const result=await post('/api/network/direct',{enabled});
+    if(!result.ok) throw new Error(result.msg);
+    toast('直连已'+(enabled?'开启':'关闭')+'，下次任务生效');
+  }catch{ this.checked=!enabled; toast('保存失败，请刷新后确认直连状态'); }
+  finally{ this.disabled=false; }
+};
 $('selfRun').onclick=()=>{ $('selfBox').innerHTML='<div class="empty">检查中…</div>'; loadSelf(); };
 $('btnClean').onclick=async()=>{
   const d=await post('/api/cache/clean');
@@ -3997,6 +4029,7 @@ $('schedulePauseForm').onsubmit=async event=>{
     PREFS = await (await fetch('/api/prefs',{cache:'no-store'})).json();
     applyTheme(PREFS.theme || THEME, false, false);
   }catch(e){}
+  $('taskDirect').checked = PREFS.taskDirect===true;
   $('onlyActive').checked = !!PREFS.onlyActive;
   $('keepInTray').checked = !!PREFS.keepInTray;
   nav('home');

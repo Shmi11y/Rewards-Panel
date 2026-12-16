@@ -39,7 +39,7 @@ jobs:
             Dockerfile compose.yaml .dockerignore \
             install-linux.sh launch-linux.sh tools/patch-patchright.cjs panel assets \
             account_holds.py windows_notifications.py run_history.py scheduler.py \
-            task-data.cjs run-events.cjs account-guard.cjs login.js app browser
+            task-data.cjs task-network.cjs run-events.cjs account-guard.cjs login.js app browser
       - name: Test the extracted Linux archive
         shell: bash
         run: |
@@ -50,6 +50,7 @@ jobs:
           docker compose config --quiet
           export PLAYWRIGHT_BROWSERS_PATH="$PWD/browser"
           node - < "$GITHUB_WORKSPACE/tools/smoke-browser.cjs"
+          node - < "$GITHUB_WORKSPACE/tools/smoke-network.cjs"
           export REWARDS_DATA_DIR="$(mktemp -d)"
           bash launch-linux.sh > "$RUNNER_TEMP/rewards-linux.log" 2>&1 &
           panel_pid=$!
@@ -80,6 +81,7 @@ jobs:
           done
           docker compose exec -T rewards test -S /tmp/.X11-unix/X99
           docker compose exec -T rewards node - < tools/smoke-browser.cjs
+          docker compose exec -T rewards node - < tools/smoke-network.cjs
           docker compose cp rewards:/opt/rewards/data/.api-token "$RUNNER_TEMP/rewards-token"
           python3 tools/smoke-panel.py docker "$RUNNER_TEMP/rewards-token"
           version=$(cat VERSION)

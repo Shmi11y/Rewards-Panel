@@ -71,7 +71,7 @@ NOTIFICATION_LIMIT = 200
 NOTICE_GROUP_WINDOW = 7 * 24 * 60 * 60
 MAX_PAUSE_TIMESTAMP = 32_503_680_000
 BROWSER_CHANNELS = ("msedge", "chrome", "chromium")
-TASK_ENGINE_FILES = ("app/dist/index.js", "task-data.cjs", "app/dist/browser/Browser.js",
+TASK_ENGINE_FILES = ("app/dist/index.js", "task-data.cjs", "task-network.cjs", "app/dist/browser/Browser.js",
                      "app/dist/util/Load.js", "app/dist/util/SessionStore.js",
                      "app/node_modules/patchright/package.json")
 START_NETWORK_ERROR = "启动阶段网络连接异常"
@@ -285,6 +285,25 @@ def progress(data: Path, run: dict, history: list[dict]) -> dict:
             estimate = remaining
     return {"runId": run["id"], "accounts": accounts, "completed": completed, "total": len(accounts),
             "elapsedSeconds": elapsed, "remainingSeconds": estimate}
+
+
+def task_direct(data: Path) -> bool:
+    try:
+        prefs = json.loads((data / "prefs.json").read_text(encoding="utf-8"))
+        return isinstance(prefs, dict) and prefs.get("taskDirect") is True
+    except (OSError, ValueError):
+        return False
+
+
+def task_network_env(data: Path, env: dict) -> dict:
+    direct = task_direct(data)
+    result = dict(env, REWARDS_TASK_DIRECT="1" if direct else "0")
+    if direct:
+        for key in list(result):
+            if key.lower() in {"http_proxy", "https_proxy", "all_proxy"}:
+                del result[key]
+        result["NO_PROXY"] = result["no_proxy"] = "*"
+    return result
 
 
 def node_path(root: Path) -> Path | None:
@@ -831,6 +850,8 @@ LOG_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 LOG_ERROR = re.compile(r"^(?:\[[^\]\n]+\]\s+){2}(?:\[ERROR\]|ERROR\b)"
                        r"|^(?:(?:[A-Za-z]*Error|Error \[ERR_[A-Z_]+\]):\s|browserType\.launch:)", re.I)
 NETWORK_ERROR_HINTS = (
+    (re.compile(r"tls handshake (?:unexpected )?eof|unexpected\s*eof.*tls|socket disconnected before secure TLS", re.I),
+     "TLS 握手时连接中断。请在「关于 → 诊断与反馈」检查网络，核对代理线路或分流规则。已获得的积分无需重跑。"),
     (re.compile(r"\b(?:ERR_PROXY_AUTH_(?:REQUESTED|UNSUPPORTED)|ERR_INVALID_AUTH_CREDENTIALS)\b"
                 r"|\b407\s+Proxy Authentication Required\b", re.I),
      "代理要求身份验证。请核对代理客户端或账号代理设置中的认证信息。"),
@@ -1121,7 +1142,8 @@ def _results(events: Path, code: int) -> tuple[str, list[dict], int | None, bool
     if skipped:
         status = "skipped"
     elif code != 0 or failed or statuses & ACCOUNT_FAILURES:
-        status = "partial" if "success" in statuses and len(statuses) > 1 else "failed"
+        credited = any(row["status"] == "failed" and (row["points"] or 0) > 0 for row in rows)
+        status = "partial" if credited or ("success" in statuses and len(statuses) > 1) else "failed"
     elif ended and "success" in statuses and statuses <= {"success", "held"}:
         status = "success"
     else:
@@ -1177,10 +1199,11 @@ def _notify(data: Path, run_id: int, source: str, status: str, accounts: list[di
         elif outcome == "unavailable":
             result += "，未取得完整计分结果"
     else:
-        title = "Rewards 需要重新登录" if login_count else "Rewards 运行失败"
+        title = "Rewards 需要重新登录" if login_count else (
+            "Rewards 部分完成" if status == "partial" else "Rewards 运行失败")
         result = reason if reason in START_FAILURE_HELP or reason == START_NETWORK_ERROR else None
         if not result:
-            result = f"{login_count} 个账号需要重新登录" if login_count else ("部分账号未完成" if status == "partial" else "运行未完成")
+            result = f"{login_count} 个账号需要重新登录" if login_count else ("部分任务未完成" if status == "partial" else "运行未完成")
     message = f"{source_label}：{result}。点击查看本次运行记录。"
     category = "login" if login_count else "success" if status == "success" else "failed"
     affected = sorted((row["email"].casefold(), row["status"], row.get("restriction") or "")
@@ -1396,6 +1419,7 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
             env = dict(os.environ, REWARDS_DATA_DIR=str(data), REWARDS_APP_ROOT=str(ROOT),
                        PLAYWRIGHT_BROWSERS_PATH=str(ROOT / "browser"), REWARDS_RUN_EVENTS=str(events),
                        NODE_NO_WARNINGS="1", REWARDS_RUN_ID=str(run_id))
+            env = task_network_env(data, env)
             browser_paths = windows_browser_paths() if os.name == "nt" else None
             browser = engine_browser_choice(data, browser_paths)
             with closing(_connect(data)) as conn, conn:

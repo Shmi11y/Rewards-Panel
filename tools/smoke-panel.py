@@ -109,6 +109,11 @@ def main():
             raise RuntimeError("Restart did not recover the scheduler")
         return
 
+    assert api("/api/prefs")["taskDirect"] is False
+    assert not api("/api/network/direct", {"enabled": "false"})["ok"]
+    for enabled in (True, False):
+        assert api("/api/network/direct", {"enabled": enabled})["ok"]
+        assert api("/api/prefs")["taskDirect"] is enabled
     assert status["schedule"]["participation"] == "reminder"
     if platform == "windows":
         preferences = api("/api/browser/preferences")
