@@ -19,6 +19,7 @@ const ROOT = process.env.REWARDS_APP_ROOT || path.resolve(__dirname);
 const DATA_DIR = process.env.REWARDS_DATA_DIR || path.join(ROOT, 'data');
 const PATCHRIGHT = path.join(ROOT, 'app', 'node_modules', 'patchright');
 const { chromium } = require(PATCHRIGHT);
+const { confirmRewards, loginOutcome } = require('./panel/balance-browser.cjs');
 
 const DB_PATH = path.join(DATA_DIR, 'sessions', 'sessions.db');
 
@@ -82,30 +83,35 @@ function saveSession(email, storageState) {
   } catch (e) { /* 继续等手动操作 */ }
 
   const deadline = Date.now() + TIMEOUT_MS;
-  let ok = false;
-  while (Date.now() < deadline) {
+  let confirmed = null;
+  let attempts = 0;
+  while (Date.now() < deadline && !page.isClosed()) {
     await new Promise(r => setTimeout(r, 3000));
-    let url = '';
-    try { url = page.url(); } catch { break; }
-    if (url.includes('login.live.com') || url.includes('login.microsoftonline.com')) continue;
-    if (url.includes('rewards.bing.com')) {
-      const cookies = await ctx.cookies();
-      if (cookies.some(c => /ESTSAUTH|ESTSAUTHPERSISTENT|__Host-MSAAUTH|RPSSecAuth/i.test(c.name))) {
-        ok = true;
-        break;
-      }
+    if (page.isClosed()) break;
+    const address = new URL(page.url());
+    if (address.origin !== 'https://rewards.bing.com' || loginOutcome(address)) {
+      attempts = 0;
+      continue;
     }
+    const cookies = await ctx.cookies();
+    if (!cookies.some(c => /ESTSAUTH|ESTSAUTHPERSISTENT|__Host-MSAAUTH|RPSSecAuth/i.test(c.name))) continue;
+    confirmed = await confirmRewards(page);
+    if (confirmed && !page.isClosed() && page.url() === address.href) break;
+    confirmed = null;
+    if (++attempts >= 5) break;
   }
 
-  if (!ok) {
+  if (!confirmed) {
+    const error = page.isClosed() ? '登录窗口已关闭' : attempts
+      ? '暂时无法确认 Rewards 登录状态，请检查网页是否正常加载后重试' : '登录等待超时，请重试';
     try { await ctx.close(); } catch (e) { }
-    console.log(JSON.stringify({ ok: false, error: 'timeout', email: EMAIL }));
+    console.log(JSON.stringify({ ok: false, error }));
     process.exit(3);
   }
 
   const state = await ctx.storageState();
   saveSession(EMAIL, state);
-  console.log(JSON.stringify({ ok: true, stage: 'saved', email: EMAIL, cookies: state.cookies.length }));
+  console.log(JSON.stringify({ ok: true, stage: 'saved', email: EMAIL, cookies: state.cookies.length, points: confirmed.points }));
   await new Promise(r => setTimeout(r, 1500));
   try { await ctx.close(); } catch (e) { }
   process.exit(0);

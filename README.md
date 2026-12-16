@@ -2,19 +2,19 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v0.1.39
+## 下载 v0.1.40
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.39/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.39/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.39/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.40/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.40/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.40/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### Windows 启动
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-v0.1.39 在仪表板连接中断时自动重试。已取得积分但任务中断时，运行记录显示「部分完成」。 [从旧版覆盖升级](#从旧版覆盖升级)
+v0.1.40 修复登录跳转期间误提示重新登录的问题。同步失败时，面板会保留上次有效余额，并标明来源和时间。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 如果提示 TLS 握手中断，可在「关于 → 诊断与反馈 → 网络检查与直连」测试三个站点的 HTTPS 连接。检测不带账号和账号代理。全自动任务直连默认关闭，开启后从下次任务起对所有账号生效，会跳过账号代理和常规系统代理，可能暴露真实出口 IP。它不修改系统设置，无法控制 TUN 或网关转发。
 
@@ -101,11 +101,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v0.1.39 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.39.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v0.1.40 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v0.1.40.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:0.1.39 rewards-panel:local
+   docker tag rewards-panel:0.1.40 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -140,7 +140,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 点击「重新登录」可为该账号打开登录窗口，成功后会自动清除登录提示。风险暂停需先在微软官网核对，再在账号页手动恢复。点击「查看记录」会打开该异常对应的运行记录，账号后续任务成功后，旧失败仍可在运行记录里查看。
 
-「同步余额」使用选中账号的已保存会话查询微软积分。余额卡片会标明来自任务日志或在线同步及其时间。任务运行时，首页显示各正在运行的账号、阶段和已完成数。有可比的成功历史时也会显示预计剩余时间。
+「同步余额」使用选中账号的已保存会话查询微软积分。登录时确认 Rewards 已登录后才保存会话，有可用余额时一并更新。在线同步失败时，面板显示该账号最近一次有效余额，标明在线同步、运行记录或任务日志及对应时间。没有历史余额时显示「—」。任务运行时，首页显示各正在运行的账号、阶段和已完成数。有可比的成功历史时也会显示预计剩余时间。
 
 任务发现会话失效后，首页会标出当前账号「需重新登录」，也会显示其他需要重登的启用账号数量。重新登录成功后，相关提示会清除。
 

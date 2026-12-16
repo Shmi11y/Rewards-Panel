@@ -1510,11 +1510,11 @@ function renderTimeRows(){
 let LAST_POINTS = -1;
 function countUp(el, to, prefix){
   if(!el) return;
+  cancelAnimationFrame(el._raf);
   if(to===null||to===undefined){ el.textContent='—'; el.dataset.v='0'; return; }
   const from = Number(el.dataset.v||0);
   el.dataset.v = to;
   if(from===to){ el.textContent=(prefix||'')+fmt(to); return; }
-  cancelAnimationFrame(el._raf);
   const t0=performance.now(), dur=560;
   const step=t=>{
     const k=Math.min(1,(t-t0)/dur), e=1-Math.pow(1-k,3);
@@ -2198,6 +2198,12 @@ function renderHomeGuide(d){
   dismiss.onclick=step.dismiss||null;
 }
 
+function balanceLabel(account){
+  if(account?.balance==null || !account.balanceAt) return '等待同步';
+  const source={online:'在线同步',history:'运行记录',log:'任务日志'}[account.balanceSource] || '历史余额';
+  return source+' · '+RUN_TIME.format(new Date(account.balanceAt*1000));
+}
+
 function renderHome(d){
   renderHomeGuide(d);
   const log=d.log, acc=d.accounts;
@@ -2217,13 +2223,16 @@ function renderHome(d){
   renderHomeSchedule(d.schedule);
   const sync=d.balanceSync;
   const cur=items.find(a=>a.active)||items[0];
-  const online=cur?.balanceSource==='online';
+  if($('sBalance')._account!==cur?.email){
+    $('sBalance')._account=cur?.email;
+    $('sBalance').dataset.v=cur?.balance??0;
+  }
   $('syncBalance').disabled=sync?.state==='syncing';
   $('syncBalance').textContent=sync?.state==='syncing'?'同步中…':'同步余额';
   countUp($('sBalance'),cur?.balance,'');
-  $('sBalanceSub').textContent = sync?.state==='failed'?sync.message:online
-    ?'在线同步 · '+RUN_TIME.format(new Date(cur.balanceAt*1000))
-    :cur?.balance!=null?'任务日志 · '+RUN_TIME.format(new Date(cur.balanceAt*1000)):'等待同步';
+  $('sBalanceSub').textContent = sync?.state==='failed'
+    ? (cur?.balance!=null?'上次余额 · '+balanceLabel(cur)+'。':'')+sync.message
+    : balanceLabel(cur);
   if(log.gained) countUp($('sGained'), log.gained, '+'); else { $('sGained').textContent='—'; $('sGained').dataset.v='0'; }
   $('sGainedSub').textContent = acc && acc.items.length ? acc.items.length+' 个账号合计' : '—';
   if(log.actionCount) countUp($('sCount'), log.actionCount, ''); else { $('sCount').textContent='—'; $('sCount').dataset.v='0'; }
@@ -2383,9 +2392,7 @@ function renderAccounts(acc, running){
       +'<div style="min-width:0"><div class="nm">'+esc(a.alias)+(a.active?'<span class="tag">当前</span>':'')+'</div>'
       +'<div class="em">'+esc(a.email)+'<span class="account-status" style="color:'+sessionColor+'" title="'+esc(HOLD_REASONS[a.taskHold]||'')+'">'+sessionLabel+'</span></div></div></div>'
       +'<dl class="meta">'
-      +'<div><dt>当前余额</dt><dd class="account-balance" title="'+esc(a.balanceAt
-        ? (a.balanceSource==='online'?'在线同步':'任务日志')+' · '+RUN_TIME.format(new Date(a.balanceAt*1000))
-        :'等待同步')+'">'+fmt(a.balance)+'</dd></div>'
+      +'<div><dt>当前余额</dt><dd class="account-balance" title="'+esc(balanceLabel(a))+'">'+fmt(a.balance)+'</dd></div>'
       +'<div><dt>今日得分</dt><dd style="color:var(--green)">'+(a.points?'+'+fmt(a.points):'—')+'</dd></div>'
       +'<div><dt>会话更新</dt><dd>'+(a.loggedIn?(a.sessionHours===0?'刚刚':esc(a.sessionHours)+' 小时前'):'—')+'</dd></div>'
       +'</dl><div class="acts">'

@@ -13,6 +13,7 @@ tools/*
 !*.cjs
 !panel/
 !panel/*.py
+!panel/balance-browser.cjs
 !panel/index.html
 !assets/
 !assets/icon.png

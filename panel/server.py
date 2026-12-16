@@ -932,7 +932,7 @@ def _expire_balance_syncs() -> None:
     now = time.monotonic()
     for email, job in _balance_jobs.items():
         if job["state"] == "syncing" and now >= job["deadline"]:
-            _balance_jobs[email] = {"state": "failed", "message": balance.TIMEOUT_MESSAGE}
+            _balance_jobs[email] = {"state": "failed", "message": balance.TIMEOUT_MESSAGE, "started": job["started"]}
 
 
 def start_balance_sync() -> dict:
@@ -944,7 +944,7 @@ def start_balance_sync() -> dict:
         _expire_balance_syncs()
         if any(job["state"] == "syncing" for job in _balance_jobs.values()):
             return {"ok": False, "msg": "已有余额同步正在进行"}
-        job = {"state": "syncing", "deadline": time.monotonic() + balance.QUERY_TIMEOUT + 10}
+        job = {"state": "syncing", "started": time.time(), "deadline": time.monotonic() + balance.QUERY_TIMEOUT + 10}
         _balance_jobs[email] = job
 
     def worker() -> None:
@@ -953,6 +953,10 @@ def start_balance_sync() -> dict:
             with _balance_lock:
                 _expire_balance_syncs()
                 if _balance_jobs.get(email) is not job:
+                    return
+                if not any(a["email"] == email and (a.get("lastLogin") or 0) <= job["started"] * 1000
+                           for a in acct.load(read_only=True)["accounts"]):
+                    _balance_jobs.pop(email, None)
                     return
                 now = time.time()
                 balance.save(DATA_DIR, email, points, now, "online")
@@ -966,7 +970,7 @@ def start_balance_sync() -> dict:
         with _balance_lock:
             _expire_balance_syncs()
             if _balance_jobs.get(email) is job:
-                _balance_jobs[email] = {"state": "failed", "message": message}
+                _balance_jobs[email] = {"state": "failed", "message": message, "started": job["started"]}
 
     try:
         threading.Thread(target=worker, daemon=True).start()
@@ -1209,7 +1213,7 @@ def build_status() -> dict:
     except sqlite3.Error:
         latest, history = None, []
     active_run = next((run for run in history if run["status"] == "running"), None)
-    accounts = acct.summary()
+    accounts = acct.summary(history)
     failures = {}
     login_runs = {}
     restriction_runs = {}
@@ -1248,8 +1252,14 @@ def build_status() -> dict:
                                         "status": result["status"], "reason": result.get("phase") or run["reason"]}
     with _balance_lock:
         _expire_balance_syncs()
-        synced = {key: value for key, value in _balance_jobs.get(accounts.get("active"), {}).items()
-                  if key != "deadline"}
+        active = accounts.get("active")
+        job = _balance_jobs.get(active, {})
+        if job.get("state") == "failed" and job.get("started") and any(
+                row["email"] == active and (row.get("lastLogin") or 0) > job["started"] * 1000
+                for row in accounts["items"]):
+            _balance_jobs.pop(active, None)
+            job = {}
+        synced = {key: value for key, value in job.items() if key not in ("deadline", "started")}
     try:
         notices = run_history.read_notifications(DATA_DIR)
     except (OSError, sqlite3.Error):

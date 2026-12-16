@@ -28,17 +28,70 @@ function loginOutcome(address) {
     return login ? 'needs_login' : null;
 }
 
+// A sign-in URL can be a short-lived intermediate document, even after DOMContentLoaded.
+async function waitForReturn(page, deadline) {
+    const until = Math.min(deadline, Date.now() + 15000);
+    let formSince = 0;
+    while (Date.now() < until) {
+        const address = new URL(page.url());
+        const outcome = loginOutcome(address);
+        if (outcome === 'verification') return outcome;
+        if (address.protocol === 'https:' && ['rewards.bing.com', 'www.bing.com'].includes(address.hostname)) {
+            return null;
+        }
+        if (outcome === 'needs_login') {
+            const visible = selector => page.locator(selector).first().isVisible().catch(() => false);
+            if (await visible('input[autocomplete="one-time-code"]:visible, #idTxtBx_SAOTCC_OTC:visible')) {
+                return 'verification';
+            }
+            const form = await visible('input[type="email"]:visible, input[type="password"]:visible, input[name="loginfmt"]:visible');
+            if (form && !formSince) formSince = Date.now();
+            if (!form) formSince = 0;
+            if (formSince && Date.now() - formSince >= 3000 && page.url() === address.href) return 'needs_login';
+        } else {
+            formSince = 0;
+        }
+        await new Promise(resolve => setTimeout(resolve, 300));
+    }
+    return 'timeout';
+}
+
+// Only confirm an interactive sign-in on Rewards itself. A balance is optional.
+async function confirmRewards(page) {
+    const current = new URL(page.url());
+    if (current.origin !== new URL(DASHBOARD).origin || loginOutcome(current)) return null;
+    return page.evaluate(async () => {
+        if (location.origin !== 'https://rewards.bing.com') return null;
+        const response = await fetch('/api/getuserinfo', {
+            mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000)
+        });
+        if (!response.ok) return null;
+        const data = await response.json();
+        const user = data?.dashboard?.userStatus;
+        if (data?.isError || user?.isRewardsUser !== true) return null;
+        const points = user.availablePoints;
+        return {points: Number.isSafeInteger(points) && points >= 0 ? points : null};
+    }).catch(() => null);
+}
+
 async function readRewardsBalance(page) {
     const deadline = Date.now() + 55000;
-    async function navigate(url) {
+    async function navigate(url, retry = true) {
         const timeout = Math.min(30000, deadline - Date.now());
         if (timeout <= 0) return {error: 'timeout'};
         try {
             const response = await page.goto(url, {waitUntil: 'domcontentloaded', timeout});
             if (!response) return {error: 'network'};
             if (response.status() === 407) return {error: 'proxy_auth'};
-            const error = loginOutcome(response.url());
-            if (error) return {error};
+            const outcome = loginOutcome(response.url());
+            if (outcome === 'verification') return {error: outcome};
+            if (outcome === 'needs_login') {
+                const error = await waitForReturn(page, deadline);
+                if (error) return {error};
+                await page.waitForLoadState('domcontentloaded', {timeout: Math.max(1, deadline - Date.now())});
+                if (url === DASHBOARD) return {returned: true};
+                return retry ? navigate(url, false) : {error: 'no_balance'};
+            }
             if (response.status() === 401) return {error: 'needs_login'};
             return {response};
         } catch (error) {
@@ -50,7 +103,7 @@ async function readRewardsBalance(page) {
     // redirects can establish a Rewards session. Cookie scoping stays with Chromium.
     let result = await navigate(DASHBOARD);
     if (result.error) return result;
-    if (result.response.status() >= 500) return {error: 'network'};
+    if (!result.returned && result.response.status() >= 500) return {error: 'network'};
     let error = 'no_balance';
     for (const [url, key] of [[REWARDS_INFO, 'dashboard'], [BING_INFO, 'flyoutResult']]) {
         result = await navigate(url);
@@ -122,4 +175,4 @@ if (require.main === module) {
         () => process.stdout.write(JSON.stringify({error: 'network'})));
 }
 
-module.exports = {readRewardsBalance};
+module.exports = {readRewardsBalance, confirmRewards, loginOutcome};

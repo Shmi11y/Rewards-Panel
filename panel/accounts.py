@@ -465,11 +465,28 @@ def _logged_balances(path: Path, size: int, modified: int) -> dict:
     return rows
 
 
-def account_balances(emails: list[str]) -> dict:
+def account_balances(emails: list[str], history: list[dict] | None = None) -> dict:
     try:
         recorded = balance.recent(DATA_DIR)
     except sqlite3.Error:
         recorded = {}
+    if history is None:
+        try:
+            history = run_history.read(DATA_DIR)
+        except sqlite3.Error:
+            history = []
+    # Use the recorded account balance, never the points gained in a run.
+    selected = {email.casefold() for email in emails}
+    for run in history:
+        at = run.get("finishedAt")
+        if not at:
+            continue
+        for result in run.get("accounts", []):
+            email = result.get("email", "").casefold()
+            points = result.get("balance")
+            if (email in selected and type(points) is int and 0 <= points <= 2**53 - 1
+                    and at > recorded.get(email, {}).get("at", 0)):
+                recorded[email] = {"balance": points, "at": at, "source": "history"}
     counts = Counter(mask_of(email).casefold() for email in emails)
     pending = {mask_of(email).casefold(): email.casefold() for email in emails if counts[mask_of(email).casefold()] == 1}
     logs = ROOT / "app" / "logs"
@@ -489,12 +506,12 @@ def account_balances(emails: list[str]) -> dict:
     return recorded
 
 
-def summary() -> dict:
+def summary(history: list[dict] | None = None) -> dict:
     data = load()
     sessions = _session_rows()
     login_failures = run_history.account_login_failures(DATA_DIR)
     points, balance = _points_by_mask()
-    balances = account_balances([acc["email"] for acc in data["accounts"]])
+    balances = account_balances([acc["email"] for acc in data["accounts"]], history)
     now = time.time() * 1000
     items = []
     for acc in data["accounts"]:
@@ -622,6 +639,12 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
                     _jobs[job_id].update(state="failed", msg="已保存会话，但无法更新账号登录状态")
                     continue
                 saved_cookies = payload.get("cookies", 0)
+                points = payload.get("points")
+                if type(points) is int and 0 <= points <= 2**53 - 1:
+                    try:
+                        balance.save(DATA_DIR, email, points, time.time(), "online")
+                    except (OSError, sqlite3.Error):
+                        pass  # A cache write failure does not invalidate a confirmed login.
             elif payload.get("ok") is False:
                 _jobs[job_id].update(state="failed", msg=payload.get("error", "失败"))
         proc.wait()
