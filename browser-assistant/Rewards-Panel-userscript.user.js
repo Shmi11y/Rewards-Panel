@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Rewards 每日任务助手
 // @namespace    brh.daily.tasks
-// @version      1.2.2
+// @version      1.2.3
 // @description  自动完成 Bing Rewards 每日搜索与每日活动：热搜与联想词双词源、高斯随机间隔、分组休息、拟人浏览、积分监控、风控自动暂停、跨天重置、多标签页锁、可视化控制台。
 // @match        *://www.bing.com/*
 // @match        *://cn.bing.com/*
@@ -33,7 +33,7 @@
 (function () {
     'use strict';
     const PANEL_BRIDGE = null;
-    const SCRIPT_VERSION = '1.2.2';
+    const SCRIPT_VERSION = '1.2.3';
 
     /* ============================================================
      * 0. 基础工具
@@ -248,10 +248,36 @@
     }
 
     let panelEvents = Promise.resolve(null);
+    // Only queue final status messages, never replay a claim or an activity.
+    // GM storage survives a page change and is not exposed to the website.
+    async function deliverPanelResult(event) {
+        if (!event || !PANEL_BRIDGE) return null;
+        const current = () => store.get('pendingPanelResult', null)?.id === event.id;
+        let result = null;
+        if (event.expires > Date.now()) {
+            result = await panelRequest(event.action, event.payload);
+            if (!result || result.ok !== true) return null;
+        }
+        if (canGM && current()) store.del('pendingPanelResult');
+        return result;
+    }
+
+    function flushPanelResult() {
+        if (!canGM) return panelEvents;
+        panelEvents = panelEvents.then(() => deliverPanelResult(store.get('pendingPanelResult', null)));
+        return panelEvents;
+    }
+
     function reportRun(action, details = {}, st = loadState()) {
         if (!ownsPanelRun(st)) return Promise.resolve(null);
         const payload = { runId: st.panelRun, lease: st.panelLease, progress: panelProgress(st), ...details };
-        panelEvents = panelEvents.then(() => panelRequest(action, payload));
+        if (action === 'hold' || action === 'finish') {
+            const event = {id: rndStr(16), action, payload, expires: Date.now() + 170000};
+            if (canGM) store.set('pendingPanelResult', event);
+            panelEvents = panelEvents.then(() => deliverPanelResult(event));
+        } else {
+            panelEvents = panelEvents.then(() => panelRequest(action, payload));
+        }
         return panelEvents;
     }
 
@@ -262,7 +288,12 @@
         claiming = true;
         try {
             // A user's pause must be delivered before the same run can be resumed.
-            await panelEvents;
+            await flushPanelResult();
+            if (canGM && store.get('pendingPanelResult', null)) {
+                setStatus('上次任务结果尚未送达，请检查桌面面板连接后重试');
+                render();
+                return false;
+            }
             const st = loadState();
             const resumeId = trigger === 'resume' ? st.panelRun : null;
             if (!resumeId) {
@@ -290,8 +321,11 @@
             saveState(st);
             const problem = await checkStart();
             if (problem) {
-                if (!store.get('hold', '')) {
-                    await reportRun('finish', { status: 'interrupted', reason: problem });
+                // holdRun clears this lease after queuing a hold. An older local
+                // hold must not suppress the failure of a new login check.
+                const current = loadState();
+                if (current.panelRun === result.runId && current.panelLease === result.lease && ownsPanelRun(current)) {
+                    await reportRun('finish', { status: 'interrupted', reason: problem }, current);
                     clearPanelRun(result.runId);
                 }
                 return false;
@@ -312,6 +346,7 @@
     }
 
     async function connectionHeartbeat() {
+        if (canGM && store.get('pendingPanelResult', null)) await flushPanelResult();
         const st = loadState();
         if (!ownsPanelRun(st) || st.paused || (!st.running && st.phase !== 'activity')) {
             await panelRequest('heartbeat');
@@ -568,7 +603,7 @@
                     return finish('unavailable');
                 }
                 const body = response.responseText || '';
-                if (/\/(?:challenge|verify)\b/i.test(final.pathname)) return finish('verification_required');
+                if (/\/(?:challenge|verify|proofs)\b/i.test(final.pathname)) return finish('verification_required');
                 if (response.status === 401 || final.hostname === 'login.live.com'
                     || final.hostname === 'login.microsoftonline.com') return finish('needs_login');
                 try {
@@ -690,7 +725,8 @@
 
     function go(url) {
         const next = new URL(url);
-        if (next.origin !== location.origin) next.hash = 'br-tab=' + tabId();
+        // www.bing.com may redirect to cn.bing.com even for a same-origin link.
+        if (next.origin !== location.origin || ownsPanelRun(loadState())) next.hash = 'br-tab=' + tabId();
         location.href = next.href;
     }
 
@@ -1394,7 +1430,8 @@
         render();
         if (PANEL_BRIDGE) {
             connectionHeartbeat();
-            setInterval(connectionHeartbeat, 60000);
+            setInterval(connectionHeartbeat, 45000);
+            window.addEventListener('online', connectionHeartbeat);
         }
 
         const st = loadState();

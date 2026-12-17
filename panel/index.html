@@ -446,8 +446,8 @@
   .hero{grid-template-columns:minmax(220px,1.3fr) repeat(3,minmax(0,1fr));margin-bottom:16px}
   .hero>div{border-top:0;padding:18px clamp(14px,1.6vw,24px)}
   .hero>div:first-child{background:var(--balance-bg)}
-  #syncBalance{border-color:#ffffff80;background:transparent;color:white}
-  #syncBalance:hover{background:#ffffff20}
+  #syncBalance,#copyBalanceError{border-color:#ffffff80;background:transparent;color:white}
+  #syncBalance:hover,#copyBalanceError:hover{background:#ffffff20}
   .dashboard{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr);align-items:start;gap:16px}
   .dashboard-column{min-width:0;display:grid;gap:16px}
   .dashboard .card{margin:0;padding:16px 18px;min-width:0}
@@ -568,6 +568,7 @@
             <div class="v blue" id="sBalance">—</div>
             <div class="balance-actions">
               <div class="sub" id="sBalanceSub">—</div>
+              <button class="button-link sm" id="copyBalanceError" hidden>复制错误摘要</button>
               <button class="button-link sm" id="syncBalance" title="使用已保存登录会话在线读取微软余额">同步余额</button>
             </div>
           </div>
@@ -802,7 +803,7 @@
               </div>
               <details class="disclosure card-actions" id="networkTools">
                 <summary>网络检查与直连</summary>
-                <p class="sub">检查本机到 Rewards、必应和微软登录页的 HTTPS 连接。不使用账号或账号代理，能连接不代表登录成功。</p>
+                <p class="sub">检查本机到 Rewards、必应、微软登录页和移动授权站点的 HTTPS 连接。不使用账号或账号代理，能连接不代表登录成功。</p>
                 <button class="ghost" id="checkNetwork">检查网络</button>
                 <div id="networkResult" class="sub" style="white-space:pre-line" role="status"></div>
                 <label class="inline card-actions"><input type="checkbox" id="taskDirect">全自动任务直连</label>
@@ -1132,6 +1133,31 @@
   <p class="sub card-actions" id="scriptGuideFeedback" role="status" hidden></p>
 </dialog>
 
+<dialog class="run-dialog" id="kernelDialog" aria-labelledby="kernelTitle">
+  <div class="run-dialog-head">
+    <h2 id="kernelTitle">下载备用 Chromium</h2>
+    <form method="dialog"><button class="ghost sm">关闭</button></form>
+  </div>
+  <form id="kernelForm" autocomplete="off">
+    <label>下载方式
+      <select class="fin" id="kernelMode">
+        <option value="inherit">沿用进程环境（默认）</option>
+        <option value="manual">手动 HTTP 代理</option>
+      </select>
+    </label>
+    <div id="kernelManual" class="card-actions" hidden>
+      <label>代理地址（仅本次使用）
+        <input class="fin" id="kernelProxy" type="password" autocomplete="off" maxlength="2048"
+               placeholder="http://127.0.0.1:7890" spellcheck="false">
+      </label>
+      <label class="chk"><input type="checkbox" id="kernelReveal">显示地址</label>
+    </div>
+    <p class="sub card-actions">默认使用下载进程已有的代理环境变量。手动代理仅用于本次下载，不保存地址，不改变系统或账号代理。关闭窗口后下载会继续。</p>
+    <progress id="kernelProgress" max="100" style="width:100%" hidden></progress>
+    <p class="sub card-actions" id="kernelStatus" role="status"></p>
+    <button class="primary" id="kernelStart" type="submit">开始下载</button>
+  </form>
+</dialog>
 <dialog class="run-dialog" id="runLogDialog" aria-labelledby="runLogTitle">
   <div class="run-dialog-head">
     <h2 id="runLogTitle">本次日志</h2>
@@ -1140,9 +1166,8 @@
   <p class="sub" id="runLogMeta"></p>
   <p class="sub" id="runLogFeedback" role="status"></p>
   <div class="run-startup-help" id="runLogError" hidden>
-    <strong>错误摘要</strong>
+    <strong>错误摘要（已脱敏）</strong>
     <pre class="run-log-error" id="runLogErrorText"></pre>
-    <p class="sub" id="runLogNetworkHelp" hidden></p>
     <button class="ghost sm" id="copyRunError">复制错误摘要</button>
     <span class="sub" id="copyRunErrorStatus" role="status"></span>
   </div>
@@ -1150,7 +1175,7 @@
     <button class="primary sm" id="runSupportFeedback">反馈此问题</button>
   </div>
   <details class="disclosure card-actions" id="runLogDetails" hidden>
-    <summary>查看完整日志</summary>
+    <summary>查看完整日志（可能含个人信息）</summary>
     <pre class="logbox run-log" id="runLogText" tabindex="0" aria-label="本次运行的日志"></pre>
   </details>
 </dialog>
@@ -1188,7 +1213,7 @@
     <label>期望结果<input class="fin" id="feedbackExpected" maxlength="450"></label>
     <label>运行编号（可选）<input class="fin" id="feedbackRunId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" placeholder="例如 42"></label>
     <div class="inline">
-      <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeReport">附上脱敏诊断摘要</label>
+      <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeReport">附上脱敏诊断摘要（含本机最近一次余额同步异常）</label>
       <button class="primary" id="prepareFeedback" type="submit">预览反馈</button>
     </div>
   </form>
@@ -1698,9 +1723,10 @@ function renderRecentRun(run){
 }
 
 function historyAccountAction(account){
-  if(STATUS?.accounts?.items.some(a=>a.email===account.email&&a.taskHold)) return '';
+  const current=STATUS?.accounts?.items.find(a=>a.email===account.email);
+  if(!current || current.taskHold) return '';
   if(account.status==='needs_login') return 'login';
-  if(account.status==='failed'&&STATUS?.schedule?.participation==='automatic') return 'retry';
+  if(['failed','partial'].includes(account.status)&&current.enabled&&STATUS?.schedule?.participation==='automatic') return 'retry';
   return '';
 }
 
@@ -1808,13 +1834,14 @@ function renderRunHistory(target=null){
     const id=Number(run.id);
     const open=target!==null ? id===target : expanded.has(String(id)) || (!previous.length && index===0);
     const results=historyAccounts(run).map(account=>{
-      const action=historyAccountAction(account);
+      const action=run.status==='running'?'':historyAccountAction(account);
       const label=action==='login'?'重新登录':'单独重试';
       const button=action ? '<button class="ghost sm" data-run-action="'+action+'" data-email="'
         +esc(account.email)+'"'+(historyActionPending?' disabled':'')+'>'+label+'</button>' : '';
-      return '<tr><td>'+esc(account.email)+'</td><td>'+runBadge(account.status==='failed' && account.points>0 ? 'partial' : account.status)+'</td><td>'
+      return '<tr><td>'+esc(account.email)+'</td><td>'+runBadge(account.status==='failed' && account.points>0 ? 'partial' : account.status)+(account.mobileNotice?'<div class="sub">'+esc(account.mobileNotice)+'</div>':'')+'</td><td>'
         +esc(accountPointsResult(account))+'</td><td>'+esc(HOLD_REASONS[account.restriction]||account.phase||'')
-        +(account.phase&&button?' ':'')+button+'</td></tr>';
+        +(account.phase&&button?' ':'')+button+(action==='retry'&&account.status==='partial'
+          ?'<div class="sub">将按当前设置重新运行此账号</div>':'')+'</td></tr>';
     }).join('');
     const note=run.startupHelp ? renderStartupHelp(run)
       : run.reason ? '<p class="sub">'+esc(run.reason)+'</p>'
@@ -1825,7 +1852,7 @@ function renderRunHistory(target=null){
     const reviewPoints=['unchanged','unavailable'].includes(run.pointsOutcome)
       || run.accounts.some(account=>account.status==='success' && (account.points==null || account.points===0));
     const pointsHelp=reviewPoints ? '<p class="sub">如需确认计分情况，请到微软 Rewards 核对对应账号的积分。</p>' : '';
-    const retryAll=run.status!=='running'&&run.accounts.some(a=>historyAccountAction(a)==='retry')
+    const retryAll=run.status!=='running'&&run.accounts.some(a=>a.status==='failed'&&historyAccountAction(a)==='retry')
       ?'<button class="ghost sm" data-run-action="retry-all"'+(historyActionPending?' disabled':'')+'>重试失败账号</button>':'';
     const browserReopen=run.script && BROWSER_LABELS[run.script.browser] && run.script.browser!=='default'
       ?'<button class="ghost sm" data-run-action="reopen"'+(historyActionPending?' disabled':'')+'>在 '+esc(BROWSER_LABELS[run.script.browser])+' 中打开 Rewards ↗</button>':'';
@@ -1921,6 +1948,7 @@ async function showRunLog(run, summary){
   $('runLogTitle').textContent=issue?'排查本次运行':'本次日志';
   $('runLogMeta').textContent=summary;
   $('runLogError').hidden=true;
+  $('runLogErrorText').textContent='';
   $('copyRunErrorStatus').textContent='';
   feedback.textContent='正在读取本次日志…';
   details.hidden=true;
@@ -1939,9 +1967,7 @@ async function showRunLog(run, summary){
     const code=Number.isInteger(result.exitCode)?'退出码 '+result.exitCode:'';
     if(code) $('runLogMeta').textContent=summary+' · '+code;
     if(result.firstError||result.reason||(code&&result.exitCode!==0)){
-      $('runLogErrorText').textContent=[code,result.reason,result.firstError].filter(Boolean).join('\n');
-      $('runLogNetworkHelp').textContent=result.networkHelp||'';
-      $('runLogNetworkHelp').hidden=!result.networkHelp;
+      $('runLogErrorText').textContent=result.errorSummary||code||'暂无可分享的错误摘要';
       $('runLogError').hidden=false;
     }
     if(!result.text){
@@ -1970,7 +1996,7 @@ $('copyRunError').onclick=async()=>{
   const feedback=$('copyRunErrorStatus');
   try{
     await navigator.clipboard.writeText(summary.textContent);
-    feedback.textContent='已复制';
+    feedback.textContent='已复制脱敏错误摘要';
   }catch{
     const selection=window.getSelection();
     const range=document.createRange();
@@ -2227,6 +2253,8 @@ function renderHome(d){
     $('sBalance')._account=cur?.email;
     $('sBalance').dataset.v=cur?.balance??0;
   }
+  $('copyBalanceError').hidden=sync?.state!=='failed'||!sync.summary;
+  $('copyBalanceError')._summary=sync?.summary||'';
   $('syncBalance').disabled=sync?.state==='syncing';
   $('syncBalance').textContent=sync?.state==='syncing'?'同步中…':'同步余额';
   countUp($('sBalance'),cur?.balance,'');
@@ -3029,7 +3057,7 @@ $('fmSave').onclick=async()=>{
 $('checkNetwork').onclick=async function(){
   const output=$('networkResult');
   this.disabled=true;
-  output.textContent='正在检查三个站点…';
+  output.textContent='正在检查四个站点…';
   try{
     const result=await post('/api/network/check');
     output.textContent=result.ok ? result.checks.join('\n') : result.msg;
@@ -3104,6 +3132,12 @@ $('notificationList').onclick=e=>{
   if(Number.isSafeInteger(runId)&&runId>0){ $('notificationDialog').close(); openRunHistory(runId); }
 };
 
+$('copyBalanceError').onclick=async function(){
+  if(!this._summary) return;
+  const text='Rewards Panel · '+this._summary;
+  try{ await navigator.clipboard.writeText(text); toast('已复制脱敏余额错误摘要'); }
+  catch{ downloadText(text,'RewardsPanel-balance.txt','text/plain;charset=utf-8'); }
+};
 $('syncBalance').onclick=async()=>{
   const button=$('syncBalance');
   button.disabled=true;
@@ -3339,13 +3373,61 @@ $('cfgSave').onclick=async()=>{
   CONFIG.items=Object.assign({},DRAFT);
   toast('已保存 '+n+' 项');
 };
-$('btnInstall').onclick=$('downloadBackupBrowser').onclick=async()=>{
-  const yes=await dialog({title:'下载内置内核',
-    desc:'会重新下载 patchright 的 Chromium 到 browser 目录，约 184MB。已存在则覆盖。',
-    input:false, ok:'开始下载'});
-  if(!yes) return;
-  const d=await post('/api/browser/install');
-  toast(d.ok?'已开始下载，进度见 logs\\browser-install.log':(d.msg||'启动失败'));
+let kernelTimer, kernelRequest=0;
+function clearKernelProxy(){
+  $('kernelProxy').value='';
+  $('kernelReveal').checked=false;
+  $('kernelProxy').type='password';
+}
+$('kernelMode').onchange=()=>{
+  clearKernelProxy();
+  $('kernelManual').hidden=$('kernelMode').value!=='manual';
+};
+$('kernelReveal').onchange=()=>{ $('kernelProxy').type=$('kernelReveal').checked?'text':'password'; };
+$('kernelDialog').onclose=clearKernelProxy;
+async function kernelStatus(body){
+  const request=++kernelRequest;
+  clearTimeout(kernelTimer);
+  const start=$('kernelStart'), mode=$('kernelMode'), bar=$('kernelProgress');
+  start.disabled=mode.disabled=$('kernelProxy').disabled=true;
+  try{
+    const data=body?await post('/api/browser/install',body):
+      await (await fetch('/api/browser/install',{cache:'no-store'})).json();
+    if(request!==kernelRequest) return;
+    if(!data.state) throw Error(data.msg||'无法读取下载进度');
+    const running=data.state==='running';
+    start.disabled=mode.disabled=$('kernelProxy').disabled=running;
+    start.textContent=running?'下载中…':data.state==='failed'?'重试下载':'开始下载';
+    bar.hidden=!running;
+    if(data.percent==null) bar.removeAttribute('value'); else bar.value=data.percent;
+    const status=[data.mode,data.message,data.percent==null?'':data.percent+'%'].filter(Boolean).join(' · ');
+    $('kernelStatus').textContent=status;
+    if(running) kernelTimer=setTimeout(()=>kernelStatus(),1000);
+    else {
+      if(data.state==='ready' && STATUS?.app?.platform==='windows') loadBrowserPreferences();
+      if(!$('kernelDialog').open && status) toast(status);
+    }
+  }catch(error){
+    if(request!==kernelRequest) return;
+    start.disabled=mode.disabled=$('kernelProxy').disabled=false;
+    start.textContent='开始下载';
+    bar.hidden=true;
+    $('kernelStatus').textContent=error.message||'无法读取下载进度，请重新打开窗口';
+  }
+}
+$('btnInstall').onclick=$('downloadBackupBrowser').onclick=()=>{
+  $('kernelMode').value='inherit';
+  $('kernelMode').onchange();
+  $('kernelDialog').showModal();
+  kernelStatus();
+};
+$('kernelForm').onsubmit=event=>{
+  event.preventDefault();
+  if($('kernelStart').disabled) return;
+  const mode=$('kernelMode').value;
+  const proxy=mode==='manual'?$('kernelProxy').value.trim():'';
+  clearKernelProxy();
+  kernelStatus({mode,proxy});
 };
 
 $('segMode').onclick=e=>{

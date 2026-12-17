@@ -88,7 +88,8 @@ def register_shortcut(root: Path, *, refresh: bool = False) -> Path:
         link.SetPath(str(exe))
         link.SetArguments(arguments)
         link.SetWorkingDirectory(str(root))
-        link.SetIconLocation(str(root / "assets" / "icon.ico"), 0)
+        icon = root / "assets" / "icon.ico"
+        link.SetIconLocation(str(icon if icon.is_file() else exe), 0)
         link.SetDescription("Rewards")
         store = link.QueryInterface(propsys.IID_IPropertyStore)
         store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(AUMID, pythoncom.VT_LPWSTR))
@@ -104,6 +105,9 @@ def register_shortcut(root: Path, *, refresh: bool = False) -> Path:
 
 
 def show(root: Path, data: Path, run_id: int | None, title: str, message: str, *, reminder: bool = False) -> None:
+    # APPDATA isolation alone does not isolate HKCU or the Windows notification service.
+    if os.environ.get("REWARDS_DISABLE_NATIVE_NOTIFICATIONS") == "1":
+        return
     if run_id is not None and not valid_run_id(run_id):
         raise ValueError("运行编号不合法")
     uri = REWARDS_DASHBOARD if reminder else f"{_register_protocol(root, data)}://run/{run_id}" if run_id is not None else ""

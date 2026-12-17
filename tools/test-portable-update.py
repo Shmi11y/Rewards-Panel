@@ -98,7 +98,8 @@ def check_upgrade(previous: Path, candidate: Path) -> None:
         with socket.socket() as held:
             held.bind(("127.0.0.1", 0))
             port = held.getsockname()[1]
-        env = dict(os.environ, REWARDS_PORT=str(port), REWARDS_DATA_DIR=str(data), REWARDS_APP_ROOT=str(root),
+        env = dict(os.environ, REWARDS_DISABLE_NATIVE_NOTIFICATIONS="1",
+                   REWARDS_PORT=str(port), REWARDS_DATA_DIR=str(data), REWARDS_APP_ROOT=str(root),
                    APPDATA=str(sandbox / "appdata"), LOCALAPPDATA=str(sandbox / "localappdata"))
         for key in ("APPDATA", "LOCALAPPDATA"):
             Path(env[key]).mkdir()

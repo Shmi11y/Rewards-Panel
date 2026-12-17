@@ -11,6 +11,8 @@ Push-Location $root
 try {
     Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot 'smoke-network.cjs') | & ./app/node.exe -
     if ($LASTEXITCODE) { throw 'Dashboard recovery test failed' }
+    & ./app/node.exe (Join-Path $PSScriptRoot 'smoke-assistant.cjs')
+    if ($LASTEXITCODE) { throw 'Assistant reporting test failed' }
 }
 finally { Pop-Location }
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $root 'browser'
@@ -24,6 +26,7 @@ else {
 $fixture = (Join-Path $PSScriptRoot 'windows-task-fixture.cjs').Replace('\', '/')
 $env:NODE_OPTIONS = '--require "' + $fixture + '"'
 $env:REWARDS_DATA_DIR = Join-Path $bundle 'test-data'
+$env:REWARDS_DISABLE_NATIVE_NOTIFICATIONS = '1'
 $env:APPDATA = Join-Path $bundle 'appdata'
 $env:LOCALAPPDATA = Join-Path $bundle 'localappdata'
 New-Item -ItemType Directory -Path $env:APPDATA,$env:LOCALAPPDATA | Out-Null

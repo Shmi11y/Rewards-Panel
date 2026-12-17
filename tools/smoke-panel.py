@@ -35,7 +35,13 @@ def windows_task_smoke(api, data, fixture, fetched):
         # The browser visits the fixture server, then exits at login.
         fixture.write_text(f"/?failure={previous}" if expected else "/", encoding="utf-8")
         fetched.clear()
-        result = api("/api/run", {"only": email})
+        if previous:
+            endpoint = f"/api/runs/{run['id']}"
+            assert not api(endpoint + "/retry-all", {})["ok"]
+            assert not api(endpoint + "/retry", {"email": "other@example.invalid"})["ok"]
+            result = api(endpoint + "/retry", {"email": email})
+        else:
+            result = api("/api/run", {"only": email})
         assert result["ok"], result
         deadline = time.monotonic() + 50
         while time.monotonic() < deadline:
@@ -58,9 +64,13 @@ def windows_task_smoke(api, data, fixture, fetched):
         assert "[GET-APP-TOKEN]" not in log["text"], log
         if expected:
             assert log["firstError"] == "Error: package smoke first error", log
+            assert "package smoke" not in log["errorSummary"] and email not in log["errorSummary"]
+            assert str(expected) in log["errorSummary"]
             assert "Error: package smoke later error" in log["text"], log
         else:
             assert "Packaged browser opened the smoke page" in log["text"], log
+            assert run["status"] == run["accounts"][0]["status"] == "partial" and run["points"] == 5
+            assert "TLS" in log["errorSummary"] and email not in log["errorSummary"]
     print("Windows ZIP: authenticated task start, bundled Chromium, local navigation, exit code, browser history and error summary passed")
 
 
@@ -98,6 +108,11 @@ def main():
         assert status["app"]["browser"] != "未安装"
     expected_version = (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
     assert api("/api/selftest")["portableVersion"] == expected_version
+    assert request("/api/browser/install")[0] == 403
+    assert api("/api/browser/install")["state"] == "idle"
+    invalid = api("/api/browser/install", {"mode": "manual", "proxy": "bad-proxy-secret"})
+    assert not invalid["ok"] and "bad-proxy-secret" not in str(invalid)
+    assert api("/api/browser/install")["state"] == "idle"
     if check_persistence:
         assert status["schedule"]["paused"] and status["schedule"]["mode"] == "daily"
         assert api("/api/prefs")["theme"] == "dark"

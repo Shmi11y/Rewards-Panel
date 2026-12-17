@@ -66,15 +66,19 @@ function saveSession(email, storageState) {
     timezoneId: 'Asia/Shanghai',
     args: ['--disable-blink-features=AutomationControlled', '--no-first-run', '--no-default-browser-check'],
   };
+  const candidates = process.platform === 'win32'
+    ? [...new Set([channel, 'msedge', 'chrome', 'chromium'].filter(c => ['msedge', 'chrome', 'chromium'].includes(c)))]
+    : ['chromium'];
   let ctx;
-  if (process.platform === 'win32' && (channel === 'chrome' || channel === 'msedge')) {
+  for (const browser of candidates) {
     try {
-      ctx = await chromium.launchPersistentContext(PROFILE, { ...options, channel });
-    } catch {
-      ctx = await chromium.launchPersistentContext(PROFILE, options);
-    }
-  } else {
-    ctx = await chromium.launchPersistentContext(PROFILE, options);
+      ctx = await chromium.launchPersistentContext(PROFILE, browser === 'chromium' ? options : {...options, channel:browser});
+      break;
+    } catch { /* Try the next installed browser only if startup failed. */ }
+  }
+  if (!ctx) {
+    console.log(JSON.stringify({ok:false, error:'无法启动登录浏览器，请检查所选浏览器，或在「参与模式」下载备用 Chromium'}));
+    process.exit(2);
   }
   const page = ctx.pages()[0] || (await ctx.newPage());
 

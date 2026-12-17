@@ -73,7 +73,7 @@ import account_holds
 import run_history
 import diagnostics
 import updates
-from panel import browser_script
+from panel import browser_script, browser_download
 from panel.task_log import ACTIVITY_RESPONSE, POINTS_RESULT
 from windows_notifications import REWARDS_DASHBOARD, valid_run_id
 
@@ -546,28 +546,22 @@ def import_settings(backup: dict) -> dict:
         return {"ok": True, "prefs": get_prefs(), "schedule": status, "warning": warning}
 
 
-def install_browser() -> dict:
+BROWSER_DOWNLOAD = browser_download.BrowserDownload()
+
+
+def install_browser(body: dict) -> dict:
     if CONTAINER:
         return {"ok": False, "msg": "Chromium 随 Docker 镜像提供，请重新构建或更新镜像"}
     node = NODE
     cli = HOME / "node_modules" / "patchright" / "cli.js"
     if node is None or not node.is_file() or not cli.is_file():
         return {"ok": False, "msg": "找不到 Node.js 或 patchright/cli.js"}
-    env = dict(os.environ)
-    env["PLAYWRIGHT_BROWSERS_PATH"] = str(BROWSER_ROOT)
-    (ROOT / "logs").mkdir(exist_ok=True)
-    fh = open(ROOT / "logs" / "browser-install.log", "ab")
-    try:
-        with fh:
-            subprocess.Popen(
-                [str(node), str(cli), "install", "chromium"],
-                cwd=str(HOME), env=env,
-                stdout=fh, stderr=subprocess.STDOUT,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "msg": str(exc)}
-    return {"ok": True, "msg": "已开始下载内置内核，约 184MB"}
+    if not isinstance(body, dict) or body.get("mode", "inherit") not in ("inherit", "manual"):
+        return {"ok": False, "msg": "请选择下载方式"}
+    proxy = body.get("proxy") if body.get("mode") == "manual" else ""
+    if not isinstance(proxy, str) or (not proxy and body.get("mode") == "manual"):
+        return {"ok": False, "msg": "请先填写下载代理地址"}
+    return BROWSER_DOWNLOAD.start(node, HOME, BROWSER_ROOT, proxy)
 
 
 RE_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -928,11 +922,16 @@ _balance_lock = threading.Lock()
 _balance_jobs: dict[str, dict] = {}
 
 
+def _balance_failure(job: dict, error: balance.SyncError) -> dict:
+    return {"state": "failed", "message": str(error), "started": job["started"],
+            "summary": balance.record_failure(DATA_DIR, error)}
+
+
 def _expire_balance_syncs() -> None:
     now = time.monotonic()
     for email, job in _balance_jobs.items():
         if job["state"] == "syncing" and now >= job["deadline"]:
-            _balance_jobs[email] = {"state": "failed", "message": balance.TIMEOUT_MESSAGE, "started": job["started"]}
+            _balance_jobs[email] = _balance_failure(job, balance.SyncError("timeout"))
 
 
 def start_balance_sync() -> dict:
@@ -962,22 +961,23 @@ def start_balance_sync() -> dict:
                 balance.save(DATA_DIR, email, points, now, "online")
                 _balance_jobs[email] = {"state": "ready", "balance": points, "at": now}
             return
-        except ValueError as error:
-            message = str(error) if type(error) is ValueError else "无法读取登录会话"
-        except Exception as error:
-            print(f"[balance] sync failed: {type(error).__name__}", file=sys.stderr)
-            message = "余额同步未完成，请稍后重试"
+        except balance.SyncError as error:
+            failure = error
+        except (OSError, sqlite3.Error):
+            failure = balance.SyncError("storage")
+        except Exception:
+            failure = balance.SyncError("worker")
         with _balance_lock:
             _expire_balance_syncs()
             if _balance_jobs.get(email) is job:
-                _balance_jobs[email] = {"state": "failed", "message": message, "started": job["started"]}
+                _balance_jobs[email] = _balance_failure(job, failure)
 
     try:
         threading.Thread(target=worker, daemon=True).start()
     except RuntimeError:
         with _balance_lock:
             if _balance_jobs.get(email) is job:
-                _balance_jobs[email] = {"state": "failed", "message": "无法启动余额同步，请稍后重试"}
+                _balance_jobs[email] = _balance_failure(job, balance.SyncError("start"))
         return {"ok": False, "msg": "无法启动余额同步，请稍后重试"}
     return {"ok": True}
 
@@ -1222,13 +1222,13 @@ def build_status() -> dict:
     for run in history:
         for result in run["accounts"]:
             key, status = result["email"].casefold(), result["status"]
-            if status in {"failed", "needs_login", "restricted", "interrupted"}:
+            if status in {"failed", "partial", "needs_login", "restricted", "interrupted"}:
                 failures.setdefault(key, (run, result))
             if status == "needs_login":
                 login_runs.setdefault(key, run["id"])
             if status == "restricted":
                 restriction_runs.setdefault((key, result.get("restriction")), run["id"])
-            if status in {"success", "failed", "interrupted"}:
+            if status in {"success", "partial", "failed", "interrupted"}:
                 recent_results.setdefault(key, (run, result))
     for row in accounts["items"]:
         key = row["email"].casefold()
@@ -1239,7 +1239,7 @@ def build_status() -> dict:
             row["lastFailureRun"] = run["id"]
             row["lastFailureStatus"] = result["status"]
             row["lastFailureReason"] = (account_holds.REASONS.get(result.get("restriction")) or
-                                        result.get("phase") or run["reason"] or "")
+                                        result.get("mobileNotice") or result.get("phase") or run["reason"] or "")
         hold_run = row.pop("taskHoldRun", None)
         if row["taskHold"] and hold_run is None:
             hold_run = restriction_runs.get((key, row["taskHold"]))
@@ -1249,7 +1249,7 @@ def build_status() -> dict:
         if recent and recent[1]["status"] != "success":
             run, result = recent
             row["health"]["failure"] = {"runId": run["id"], "at": run["finishedAt"] or run["startedAt"],
-                                        "status": result["status"], "reason": result.get("phase") or run["reason"]}
+                                        "status": result["status"], "reason": result.get("mobileNotice") or result.get("phase") or run["reason"]}
     with _balance_lock:
         _expire_balance_syncs()
         active = accounts.get("active")
@@ -1377,9 +1377,9 @@ def run_account_action(run_id: str, action: str, body) -> dict:
         targets = [email for email in emails if email.casefold() in enabled
                    and not account_holds.get(DATA_DIR, email)]
         return start_run(targets, retry_account=True) if targets else {"ok": False, "msg": "失败账号已移除、停用或暂停"}
-    expected = "needs_login" if action == "login" else "failed"
+    expected = {"needs_login"} if action == "login" else {"failed", "partial"}
     if run["status"] == "running" or not any(
-        row["email"] == email and row["status"] == expected for row in run["accounts"]
+        row["email"] == email and row["status"] in expected for row in run["accounts"]
     ):
         return {"ok": False, "msg": "该账号结果不支持此操作"}
     if action == "retry":
@@ -1574,11 +1574,18 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     result = {"ok": True, **run_history.read_log(DATA_DIR, run, LOG_DIR)}
                     result["text"] = RE_ANSI.sub("", result["text"])
-                    result.update(exitCode=run["exitCode"], reason=run["reason"],
+                    notices = {run_history.mobile_notice(row) for row in run["accounts"]}
+                    reason = "；".join(filter(None, [run["reason"], *sorted(notices)]))
+                    result.update(exitCode=run["exitCode"], reason=reason or None,
+                                  errorSummary=diagnostics.run_error_summary(DATA_DIR, run, result["firstError"]),
                                   networkHelp=run_history.network_error_hint(result["firstError"]))
                 except OSError:
                     result = {"ok": False, "msg": "无法读取本次日志"}
             self._send(200 if run else 404, json.dumps(result, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+        if self.path == "/api/browser/install":
+            self._send(200, json.dumps(BROWSER_DOWNLOAD.status(), ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
         if self.path.startswith("/api/accounts"):
@@ -1853,7 +1860,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/config/batch":
             result = set_config_batch(body.get("items") or {})
         elif self.path == "/api/browser/install":
-            result = install_browser()
+            result = install_browser(body)
         elif self.path in ("/api/window/close", "/api/window/open"):
             opening = self.path.endswith("/open")
             action = _local_open if opening else _local_close

@@ -23,9 +23,17 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === entry.toL
         }
         await page.context().browser().close();
         if (url.searchParams.has('failure')) {
+            if (process.env.REWARDS_RETRY_ACCOUNT !== '1') throw new Error('Expected a single account retry');
             fs.writeSync(2, 'Error: package smoke first error\nError: package smoke later error\n');
             process.exit(23);
         }
+        const events = [
+            {type:'mobile_unavailable',email:account.email,reason:'tls',tasks:['doDailyCheckIn']},
+            {type:'success',email:account.email,points:5},
+            {type:'run_ended',failed:false},
+        ];
+        const log = path.join(process.env.REWARDS_RUN_EVENTS, process.pid + '.jsonl');
+        for (const event of events) fs.appendFileSync(log, JSON.stringify(event) + '\n');
         fs.writeSync(1, 'Packaged browser opened the smoke page\n');
         process.exit(0);
     };

@@ -91,6 +91,9 @@ if (isMainThread) {
         }
         if (!eligible.length) process.exit(0);
         installGuards(dataDir, Number(process.env.REWARDS_RUN_ID), emit);
+        network.installMobileRecovery(require('./app/dist/util/Http.js').default,
+            require('./app/dist/browser/auth/Login.js').Login,
+            require('./app/dist/constants/urls.js').URLs.auth.oauthToken, emit);
     } finally {
         process.chdir(originalDir);
     }

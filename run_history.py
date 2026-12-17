@@ -576,7 +576,7 @@ def scheduled_retry_state(data: Path, slot: int) -> str:
 def _expire_browser_runs(conn: sqlite3.Connection, now: float) -> None:
     conn.execute("""UPDATE runs SET
         reason = CASE status WHEN 'script_waiting' THEN '未收到 Rewards 助手响应，请检查脚本版本和权限。'
-                             ELSE '运行时未收到后续响应，浏览器可能已关闭或断开。' END,
+                             ELSE '已 180 秒未收到助手的任务进度或结束原因，请检查原标签页和助手连接。' END,
         status = CASE status WHEN 'script_waiting' THEN 'script_unclaimed' ELSE 'interrupted' END,
         finished_at = script_deadline, script_ticket = NULL, script_deadline = NULL
         WHERE script_deadline <= ? AND status IN ('script_waiting', 'script_running')""", (now,))
@@ -1042,6 +1042,28 @@ def request_stop(data: Path) -> dict | None:
     return {"ok": True, "stopped": row["engine_pid"] or row["runner_pid"]}
 
 
+MOBILE_ERRORS = {
+    "tls": "移动端授权时 TLS 握手中断，请检查 login.microsoftonline.com 的网络连接",
+    "proxy": "移动端授权代理要求身份验证",
+    "certificate": "移动端授权证书验证失败",
+    "authorization": "微软拒绝移动端授权",
+    "network": "移动端授权服务连接异常",
+    "unconfirmed": "未能确认移动端授权",
+}
+MOBILE_TASKS = {"doDailyCheckIn": "每日签到", "doAppPromotions": "应用推广",
+                "doReadToEarn": "阅读赚积分", "edgeBrowsing": "Edge 浏览"}
+
+
+def mobile_notice(row: dict) -> str:
+    code = row.get("mobileError")
+    reason = MOBILE_ERRORS.get(code) if isinstance(code, str) else None
+    if not reason:
+        return ""
+    enabled = row.get("mobileTasks")
+    tasks = [title for key, title in MOBILE_TASKS.items() if isinstance(enabled, list) and key in enabled]
+    return reason + ("。受影响任务：" + "、".join(tasks) if tasks else "")
+
+
 def _read_events(events: Path) -> tuple[dict, dict, tuple[bool, bool], bool, bool]:
     accounts: dict[str, dict] = {}
     login: dict[str, int | None] = {}
@@ -1079,6 +1101,10 @@ def _read_events(events: Path) -> tuple[dict, dict, tuple[bool, bool], bool, boo
                         row.pop("phase", None)
                     elif row["status"] in {"restricted", "held"}:
                         continue
+                    elif kind == "mobile_unavailable":
+                        row["mobileError"] = event["reason"]
+                        row["mobileTasks"] = event["tasks"]
+                        row["mobileNotice"] = mobile_notice(row)
                     elif kind == "login":
                         login[row["email"].casefold()] = event.get("at")
                     elif kind == "login_ok":
@@ -1131,6 +1157,8 @@ def _results(events: Path, code: int) -> tuple[str, list[dict], int | None, bool
             row["status"] = "needs_login"
             if login[key] is not None:
                 row["loginRequiredAt"] = login[key]
+        elif row["status"] == "success" and row.get("mobileError"):
+            row["status"] = "partial"
         elif row["status"] == "pending":
             row["status"] = "not_run"
         elif row["status"] == "started":
@@ -1143,7 +1171,9 @@ def _results(events: Path, code: int) -> tuple[str, list[dict], int | None, bool
         status = "skipped"
     elif code != 0 or failed or statuses & ACCOUNT_FAILURES:
         credited = any(row["status"] == "failed" and (row["points"] or 0) > 0 for row in rows)
-        status = "partial" if credited or ("success" in statuses and len(statuses) > 1) else "failed"
+        status = "partial" if credited or "partial" in statuses or ("success" in statuses and len(statuses) > 1) else "failed"
+    elif "partial" in statuses:
+        status = "partial"
     elif ended and "success" in statuses and statuses <= {"success", "held"}:
         status = "success"
     else:

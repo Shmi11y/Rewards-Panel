@@ -21,7 +21,9 @@ with ZipFile(sys.argv[1]) as archive:
             raise ValueError(f"Invalid or duplicate portable package path: {name}")
         names.add(key)
     required = ("Rewards.exe", "Restore-Previous.exe", "VERSION", "desktop.py", "portable_launcher.py",
-                "panel/server.py", "panel/index.html", "app/node.exe", "app/dist/index.js",
+                "panel/server.py", "panel/browser_download.py", "panel/index.html", "assets/icon.ico",
+                "panel/balance-browser.cjs", "browser-assistant/Rewards-Panel-userscript.user.js",
+                "app/node.exe", "app/dist/index.js",
                 "app/dist/browser/Browser.js", "app/dist/util/Load.js", "app/dist/util/SessionStore.js",
                 "runtime/python/python.exe", "runtime/python/pythonw.exe")
     if missing := {f"rewardspanel/{path.casefold()}" for path in required} - names:

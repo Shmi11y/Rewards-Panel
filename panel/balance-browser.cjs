@@ -30,8 +30,8 @@ function loginOutcome(address) {
 
 // A sign-in URL can be a short-lived intermediate document, even after DOMContentLoaded.
 async function waitForReturn(page, deadline) {
-    const until = Math.min(deadline, Date.now() + 15000);
-    let formSince = 0;
+    const until = Math.min(deadline, Date.now() + 20000);
+    let formSince = 0, formUrl = '';
     while (Date.now() < until) {
         const address = new URL(page.url());
         const outcome = loginOutcome(address);
@@ -45,15 +45,22 @@ async function waitForReturn(page, deadline) {
                 return 'verification';
             }
             const form = await visible('input[type="email"]:visible, input[type="password"]:visible, input[name="loginfmt"]:visible');
-            if (form && !formSince) formSince = Date.now();
+            if (form && (!formSince || formUrl !== address.href)) {
+                formSince = Date.now();
+                formUrl = address.href;
+            }
             if (!form) formSince = 0;
-            if (formSince && Date.now() - formSince >= 3000 && page.url() === address.href) return 'needs_login';
         } else {
             formSince = 0;
         }
         await new Promise(resolve => setTimeout(resolve, 300));
     }
-    return 'timeout';
+    // A visible form can still be completing single sign-on. Give the redirect
+    // the entire window before deciding that user interaction is necessary.
+    const finalUrl = new URL(page.url());
+    if (loginOutcome(finalUrl) === 'verification') return 'verification';
+    if (finalUrl.protocol === 'https:' && ['rewards.bing.com', 'www.bing.com'].includes(finalUrl.hostname)) return null;
+    return formSince && Date.now() - formSince >= 8000 && finalUrl.href === formUrl ? 'needs_login' : 'timeout';
 }
 
 // Only confirm an interactive sign-in on Rewards itself. A balance is optional.
@@ -74,46 +81,54 @@ async function confirmRewards(page) {
     }).catch(() => null);
 }
 
-async function readRewardsBalance(page) {
-    const deadline = Date.now() + 55000;
+async function readRewardsBalance(page, trace = [], deadline = Date.now() + 55000) {
     async function navigate(url, retry = true) {
+        const step = {stage: url === DASHBOARD ? 'dashboard' : url === REWARDS_INFO ? 'primary' : 'flyout'};
+        trace.push(step);
         const timeout = Math.min(30000, deadline - Date.now());
         if (timeout <= 0) return {error: 'timeout'};
         try {
             const response = await page.goto(url, {waitUntil: 'domcontentloaded', timeout});
             if (!response) return {error: 'network'};
+            step.status = response.status();
             if (response.status() === 407) return {error: 'proxy_auth'};
             const outcome = loginOutcome(response.url());
             if (outcome === 'verification') return {error: outcome};
             if (outcome === 'needs_login') {
+                step.redirect = true;
                 const error = await waitForReturn(page, deadline);
                 if (error) return {error};
                 await page.waitForLoadState('domcontentloaded', {timeout: Math.max(1, deadline - Date.now())});
                 if (url === DASHBOARD) return {returned: true};
                 return retry ? navigate(url, false) : {error: 'no_balance'};
             }
-            if (response.status() === 401) return {error: 'needs_login'};
+            if (response.status() === 401) return {error: 'unauthorized'};
             return {response};
         } catch (error) {
+            step.code = /\b(?:ERR_[A-Z_]+|ETIMEDOUT|ECONNRESET)\b/.exec(error?.message || '')?.[0];
             return {error: networkError(error)};
         }
     }
 
-    // Navigate through Rewards in the browser first so its normal sign-in
-    // redirects can establish a Rewards session. Cookie scoping stays with Chromium.
-    let result = await navigate(DASHBOARD);
-    if (result.error) return result;
-    if (!result.returned && result.response.status() >= 500) return {error: 'network'};
-    let error = 'no_balance';
-    for (const [url, key] of [[REWARDS_INFO, 'dashboard'], [BING_INFO, 'flyoutResult']]) {
-        result = await navigate(url);
+    // A dashboard visit can replace a working Rewards session with a sign-in
+    // redirect. Read the saved session first, then use normal browser SSO.
+    let error = 'no_balance', rejected = 0;
+    for (const [index, url] of [REWARDS_INFO, DASHBOARD, REWARDS_INFO, BING_INFO].entries()) {
+        const result = await navigate(url);
+        if (result.error === 'unauthorized') {
+            if (index >= 2) rejected++;
+            continue;
+        }
         if (['needs_login', 'verification', 'proxy_auth', 'proxy_connection', 'certificate'].includes(result.error)) {
             return result;
         }
+        if (result.returned) continue;
         if (result.error || result.response.status() >= 500) {
             if (error !== 'timeout') error = result.error || 'network';
             continue;
         }
+        if (url === DASHBOARD) continue;
+        const key = url === REWARDS_INFO ? 'dashboard' : 'flyoutResult';
         const response = result.response;
         if (response.status() !== 200 || new URL(response.url()).origin !== new URL(url).origin) continue;
         const size = Number((await response.headerValue('content-length')) || 0);
@@ -131,14 +146,49 @@ async function readRewardsBalance(page) {
             }
         } catch { /* Missing or malformed data is not a balance. */ }
     }
-    return {error};
+    if (rejected === 2) return {error: 'needs_login'};
+    return {error: trace.some(step => step.status === 401) && error === 'no_balance' ? 'unconfirmed' : error};
+}
+
+async function readSessions(browser, sessions) {
+    const deadline = Date.now() + 55000;
+    const trace = [];
+    let error = 'session';
+    for (const [index, raw] of sessions.entries()) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return {error: 'timeout', trace};
+        let context;
+        try {
+            const storageState = JSON.parse(raw);
+            if (!Array.isArray(storageState?.cookies)) continue;
+            context = await browser.newContext({storageState, acceptDownloads: false});
+        } catch {
+            continue;
+        }
+        try {
+            const steps = [];
+            // Reserve time for a second, isolated context under one overall timeout.
+            const until = index === 0 && sessions.length > 1 ? deadline - 24000 : deadline;
+            const result = await readRewardsBalance(await context.newPage(), steps, until);
+            if (!result.error) return result;
+            if (index && steps.length) steps[0].alternate = true;
+            trace.push(...steps);
+            if (result.error === 'needs_login' && ['timeout', 'unconfirmed', 'no_balance'].includes(error)) break;
+            error = result.error;
+            if (!['needs_login', 'unconfirmed', 'no_balance', 'timeout'].includes(error)) break;
+        } finally {
+            await context.close();
+        }
+    }
+    return {error, trace};
 }
 
 async function main() {
-    let storageState;
+    let sessions;
     try {
-        storageState = JSON.parse(fs.readFileSync(0, 'utf8'));
-        if (!Array.isArray(storageState?.cookies)) return {error: 'session'};
+        const raw = fs.readFileSync(0, 'utf8');
+        const input = JSON.parse(raw);
+        sessions = Array.isArray(input?.sessions) ? input.sessions.slice(0, 2) : [raw];
     } catch {
         return {error: 'session'};
     }
@@ -158,13 +208,7 @@ async function main() {
         return {error: 'browser'};
     }
     try {
-        let context;
-        try {
-            context = await browser.newContext({storageState, acceptDownloads: false});
-        } catch {
-            return {error: 'session'};
-        }
-        return await readRewardsBalance(await context.newPage());
+        return await readSessions(browser, sessions);
     } finally {
         await browser.close();
     }
@@ -175,4 +219,4 @@ if (require.main === module) {
         () => process.stdout.write(JSON.stringify({error: 'network'})));
 }
 
-module.exports = {readRewardsBalance, confirmRewards, loginOutcome};
+module.exports = {readRewardsBalance, readSessions, confirmRewards, loginOutcome};

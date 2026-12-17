@@ -130,14 +130,20 @@ jobs:
             [version]$_.tag_name.Substring(1) -lt $current -and $_.assets.name -contains $name
           } | Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
           if (-not $previous) { throw 'No earlier public Windows package is available' }
-          $asset = $previous.assets | Where-Object name -eq $name
-          $old = Join-Path $env:RUNNER_TEMP 'rewards-previous.zip'
-          gh release download $previous.tag_name --pattern $name --output $old
-          if ($LASTEXITCODE -or ('sha256:' + (Get-FileHash -LiteralPath $old).Hash) -ne $asset.digest) {
-            throw 'Previous Windows package could not be downloaded and verified'
+          $baselines = @($previous.tag_name)
+          if ($current -eq [version]'0.1.41') { $baselines = @('v0.1.38', 'v0.1.40') }
+          foreach ($tag in $baselines) {
+            $baseline = $releases | Where-Object { $_.tag_name -eq $tag -and -not $_.draft -and -not $_.prerelease }
+            $asset = $baseline.assets | Where-Object name -eq $name
+            if (-not $asset.digest) { throw "Missing public Windows package or digest for $tag" }
+            $old = Join-Path $env:RUNNER_TEMP "rewards-$tag.zip"
+            gh release download $tag --pattern $name --output $old
+            if ($LASTEXITCODE -or ('sha256:' + (Get-FileHash -LiteralPath $old).Hash) -ne $asset.digest) {
+              throw "Windows package for $tag could not be downloaded and verified"
+            }
+            python -B tools/test-portable-update.py $old $name
+            if ($LASTEXITCODE) { throw "Portable update and rollback regression failed for $tag" }
           }
-          python -B tools/test-portable-update.py $old $name
-          if ($LASTEXITCODE) { throw 'Portable update and rollback regression failed' }
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:

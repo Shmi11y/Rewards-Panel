@@ -37,10 +37,55 @@ function directAccounts(accounts) {
     }}));
 }
 
+// Install after the account guards so each attempt still checks pauses.
+// Only retry a failed handshake, never an ambiguous POST timeout or HTTP response.
+function installMobileRecovery(Http, Login, endpoint, emit, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+    const request = Http.prototype.request;
+    const login = Login.prototype.getAppAccessToken;
+    const failures = new WeakMap();
+    Http.prototype.request = async function (config, ...args) {
+        if (config?.url !== endpoint || config.method !== 'POST') return request.call(this, config, ...args);
+        let client = this;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const response = await request.call(client, {...config, retries: 0}, ...args);
+                failures.delete(this);
+                return response;
+            } catch (error) {
+                const text = String(error?.message || error);
+                const tls = transient(error) && /tls handshake (?:unexpected )?eof/i.test(text);
+                if (!tls || attempt >= 2) {
+                    const status = error?.status ?? error?.response?.status;
+                    const reason = tls ? 'tls' : status === 407 ? 'proxy'
+                        : /certificate|CERT_/i.test(text) ? 'certificate'
+                        : status >= 400 && status < 500 && ![408,429].includes(status) ? 'authorization'
+                        : 'network';
+                    failures.set(this, reason);
+                    throw error;
+                }
+                await wait(delays[attempt]);
+                client = new Http(this.account, this.defaultHeaders);
+            }
+        }
+    };
+    Login.prototype.getAppAccessToken = async function (page, email) {
+        const http = this.bot.http;
+        failures.delete(http);
+        const value = await login.call(this, page, email);
+        if (!value) {
+            const workers = this.bot.config.workers;
+            const tasks = ['doDailyCheckIn','doAppPromotions','doReadToEarn'].filter(key => workers[key]);
+            if (this.bot.config.experimental?.edgeBrowsing) tasks.push('edgeBrowsing');
+            emit({type:'mobile_unavailable', email, reason:failures.get(http) || 'unconfirmed', tasks});
+        }
+        return value;
+    };
+}
+
 async function probe() {
     const { Impit } = require('./app/node_modules/impit');
     const client = new Impit({browser: 'chrome', timeout: 6500, followRedirects: false});
-    const checks = await Promise.all(['rewards.bing.com', 'www.bing.com', 'login.live.com'].map(async host => {
+    const checks = await Promise.all(['rewards.bing.com', 'www.bing.com', 'login.live.com', 'login.microsoftonline.com'].map(async host => {
         try {
             const response = await client.fetch('https://' + host + '/', {method: 'HEAD', redirect: 'manual'});
             return host + ' · HTTPS 已连接，站点返回 HTTP ' + response.status;
@@ -54,4 +99,4 @@ async function probe() {
 }
 
 if (require.main === module) probe().catch(() => { process.exitCode = 1; });
-module.exports = {installRecovery, directAccounts};
+module.exports = {installRecovery, directAccounts, installMobileRecovery};
