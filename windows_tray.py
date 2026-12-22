@@ -88,10 +88,12 @@ class Tray:
         self.registered = True
 
     def _restore_icon(self, *_args) -> int:
+        self.registered = False
         try:
             self._add_icon()
         except Win32Error as exc:
             self.log(f"恢复托盘图标失败: {exc}")
+            threading.Thread(target=self.open_panel, daemon=True).start()
         return 0
 
     def _destroy(self, _hwnd, _msg, _wparam, _lparam) -> int:

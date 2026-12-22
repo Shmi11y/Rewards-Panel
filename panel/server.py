@@ -82,7 +82,9 @@ NODE = run_history.node_path(ROOT)
 SESSION_DB = DATA_DIR / "sessions" / "sessions.db"
 CONFIG_FILE = DATA_DIR / "config.json"
 PREFS_FILE = DATA_DIR / "prefs.json"
-PREFS_DEFAULT = {"theme": "light", "onlyActive": False, "keepInTray": True}
+PREF_CHOICES = {"theme": ("light", "dark", "auto"), "finish": ("liquid", "minimal")}
+PREFS_DEFAULT = {"theme": "light", "finish": "liquid", "onlyActive": False, "keepInTray": True,
+                 "askOnClose": False, "systemNotifications": True}
 _prefs_lock = threading.RLock()
 _schedule_lock = threading.Lock()
 _config_lock = threading.Lock()
@@ -246,13 +248,19 @@ def _read_prefs() -> dict:
 def get_prefs() -> dict:
     with _prefs_lock:
         stored = _read_prefs()
-        return {key: stored.get(key, default) for key, default in PREFS_DEFAULT.items()}
+        prefs = {key: stored.get(key, default) for key, default in PREFS_DEFAULT.items()}
+        for key, choices in PREF_CHOICES.items():
+            if prefs[key] not in choices:
+                prefs[key] = PREFS_DEFAULT[key]
+        return prefs
 
 
 def save_prefs(patch: dict) -> None:
     with _prefs_lock:
         stored = _read_prefs()
         stored.update(patch)
+        if stored.get("finish") == "silver":
+            stored["finish"] = "liquid"
         _write_settings(PREFS_FILE, stored)
 
 
@@ -265,6 +273,7 @@ def guidance_status() -> dict:
     with _prefs_lock:
         stored = _read_prefs()
     return {"modeSelected": stored.get("participationSelected") is True,
+            "deferred": stored.get("setupDeferred") is True,
             "setupMode": stored.get("participationSetup"),
             "scriptUpdateDismissed": stored.get("scriptUpdateDismissed")}
 
@@ -277,7 +286,7 @@ def save_participation_choice(mode: str, onboarding: bool) -> dict:
             setup = mode
         elif setup != mode:
             setup = None
-        save_prefs({"participationSelected": True, "participationSetup": setup})
+        save_prefs({"participationSelected": True, "participationSetup": setup, "setupDeferred": False})
         return guidance_status()
 
 
@@ -286,7 +295,10 @@ def update_guidance(body) -> dict:
         return {"ok": False, "msg": "引导设置无效"}
     with _prefs_lock:
         action = body.get("action")
-        if action == "complete":
+        if action == "defer" and WINDOWS:
+            if not guidance_status()["modeSelected"]:
+                save_prefs({"setupDeferred": True})
+        elif action == "complete":
             mode = body.get("mode")
             if not isinstance(mode, str) or mode not in run_history.PARTICIPATION_MODES:
                 return {"ok": False, "msg": "参与模式无效"}
@@ -302,13 +314,51 @@ def update_guidance(body) -> dict:
 def set_prefs(patch: dict) -> dict:
     if not isinstance(patch, dict):
         return {"ok": False, "msg": "参数不对"}
-    if "keepInTray" in patch and type(patch["keepInTray"]) is not bool:
-        return {"ok": False, "msg": "托盘设置须为布尔值"}
+    if any(key in patch and patch[key] not in choices for key, choices in PREF_CHOICES.items()):
+        return {"ok": False, "msg": "外观设置无效"}
+    if any(type(patch[k]) is not bool for k in PREFS_DEFAULT if k not in PREF_CHOICES and k in patch):
+        return {"ok": False, "msg": "开关设置须为布尔值"}
+    changes = {key: patch[key] for key in PREFS_DEFAULT if key in patch}
+    if WINDOWS and "autoCheckUpdates" in patch:
+        if type(patch["autoCheckUpdates"]) is not bool:
+            return {"ok": False, "msg": "更新开关设置无效"}
+        changes["autoCheckUpdates"] = patch["autoCheckUpdates"]
     try:
-        save_prefs({key: patch[key] for key in PREFS_DEFAULT if key in patch})
+        save_prefs(changes)
     except OSError as exc:
         return {"ok": False, "msg": str(exc)}
     return {"ok": True, "prefs": get_prefs()}
+
+
+_update_check_lock = threading.Lock()
+
+
+def check_updates(*, automatic=False) -> dict:
+    if not _update_check_lock.acquire(blocking=False):
+        return {"ok": False, "skipped": True, "msg": "正在检查更新，请稍后再试"}
+    try:
+        if automatic:
+            with _prefs_lock:
+                prefs = _read_prefs()
+            previous = prefs.get("lastUpdateCheck")
+            if (not WINDOWS or not _local_exit or prefs.get("autoCheckUpdates") is not True
+                    or (type(previous) is int and 0 <= time.time() - previous < 86400)):
+                return {"ok": True, "skipped": True}
+        result = UPDATE_DOWNLOADS.check(portable_version())
+        if not WINDOWS:
+            result["canDownload"] = False
+        elif result.get("ok"):
+            try:
+                save_prefs({"lastUpdateCheck": int(time.time())})
+            except OSError:
+                pass
+        if result.get("updateAvailable"):
+            run_history.record_notice(DATA_DIR, "update", "发现新版本",
+                                      f"Rewards Panel v{result['latest']} 可下载",
+                                      event=f"update:{result['latest']}")
+        return result
+    finally:
+        _update_check_lock.release()
 
 
 def all_actions(limit: int = 800) -> dict:
@@ -452,9 +502,10 @@ def _validate_backup(body: dict) -> None:
     if not isinstance(groups, dict) or any(slot not in plan["times"] or not sched_mod.valid_group(group)
                                            for slot, group in groups.items()):
         raise ValueError("定时分组格式不合法")
-    if (not isinstance(prefs, dict) or set(prefs) != set(PREFS_DEFAULT)
-            or prefs["theme"] not in ("light", "dark")
-            or any(type(prefs[key]) is not bool for key in ("onlyActive", "keepInTray"))):
+    # Accept v0.1.41 backups without changing preferences that version did not export.
+    if (not isinstance(prefs, dict) or not {"theme", "onlyActive", "keepInTray"} <= prefs.keys() <= PREFS_DEFAULT.keys()
+            or any(key in prefs and prefs[key] not in choices for key, choices in PREF_CHOICES.items())
+            or any(type(prefs[key]) is not bool for key in prefs if key not in PREF_CHOICES)):
         raise ValueError("界面偏好格式或取值不合法")
 
 
@@ -482,6 +533,10 @@ def export_settings() -> dict:
 
 
 def import_settings(backup: dict) -> dict:
+    # Older previews exported the retired silver finish. Keep all other preferences.
+    interface = backup.get("interface") if isinstance(backup, dict) else None
+    if isinstance(interface, dict) and interface.get("finish") == "silver":
+        backup = {**backup, "interface": {**interface, "finish": "liquid"}}
     try:
         _validate_backup(backup)
     except ValueError as exc:
@@ -511,6 +566,8 @@ def import_settings(backup: dict) -> dict:
                     return {"ok": False, "msg": str(exc)}
                 _write_settings(CONFIG_FILE, config, indent=4)
                 saved_files.append((CONFIG_FILE, original_config))
+            if "askOnClose" not in backup["interface"]:
+                prefs["askOnClose"] = False  # Legacy backups encode a specific tray / exit choice.
             prefs.update(backup["interface"])
             _write_settings(PREFS_FILE, prefs)
             saved_files.append((PREFS_FILE, original_prefs))
@@ -607,9 +664,7 @@ def _node_version() -> tuple[bool, str]:
 def system_browsers() -> dict:
     if not WINDOWS:
         return {"chrome": shutil.which("google-chrome") or "", "msedge": shutil.which("microsoft-edge") or "", "chromium": ""}
-    candidates = [path for path in BROWSER_ROOT.glob("chromium-*/chrome-win64/chrome.exe") if path.is_file()]
-    chromium = max(candidates, key=lambda path: int(path.parents[1].name.split("-")[-1])
-                   if path.parents[1].name.split("-")[-1].isdigit() else -1, default=None)
+    chromium = browser_download.installed_browser(ROOT, headless=False)
     return {**run_history.windows_browser_paths(), "chromium": str(chromium) if chromium else ""}
 
 
@@ -788,6 +843,7 @@ def browser_preferences() -> dict:
     browsers = system_browsers()
     channel = run_history.configured_browser_channel(DATA_DIR)
     return {"ok": True, "browser": channel or "default", "defaultChannel": run_history.windows_default_browser_channel(),
+            "bundledComplete": browser_version() != "未安装",
             "available": {"default": True, **{name: bool(value) for name, value in browsers.items()}},
             "scriptUrl": f"http://127.0.0.1:{PORT}{SCRIPT_INSTALL_PATH}" if USER_SCRIPT.is_file() else "",
             "scriptAutomation": browser_script.state(DATA_DIR, selected_browser_channel())}
@@ -856,7 +912,15 @@ def selftest() -> dict:
     checks.append({"name": "程序入口", "ok": ENTRY.exists(), "detail": str(ENTRY)})
 
     browser = browser_version()
-    checks.append({"name": "内置内核", "ok": browser != "未安装", "detail": browser})
+    sysb = system_browsers()
+    fallback = ""
+    if WINDOWS and browser == "未安装":
+        paths = {name: path for name, path in sysb.items() if name in ("chrome", "msedge")}
+        channel = run_history.engine_browser_choice(DATA_DIR, paths)["resolved"]
+        fallback = {"chrome": "Chrome", "msedge": "Edge"}.get(channel, "")
+    checks.append({"name": "内置内核", "ok": bool(fallback) or browser != "未安装",
+                   "info": bool(fallback),
+                   "detail": f"未安装，可使用 {fallback}" if fallback else browser})
 
     try:
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
@@ -867,19 +931,30 @@ def selftest() -> dict:
     except Exception as exc:  # noqa: BLE001
         checks.append({"name": "配置文件", "ok": False, "detail": str(exc)[:80]})
 
-    accs = [a for a in acct.load()["accounts"] if a.get("enabled", True)]
-    checks.append({"name": "可用账号", "ok": bool(accs),
-                   "detail": f"{len(accs)} 个启用" if accs else "没有启用的账号"})
+    # Use one snapshot so disabled sessions cannot mask a missing active login.
+    items = acct.summary()["items"]
+    enabled = [item for item in items if item["enabled"]]
+    empty = "没有启用的账号" if items else "尚未添加账号"
+    checks.append({"name": "可用账号", "ok": bool(enabled), "info": not enabled,
+                   "detail": f"{len(enabled)} 个启用" if enabled else empty})
 
-    sess = acct.summary()
-    logged = sum(1 for i in sess["items"] if i["loggedIn"])
-    checks.append({"name": "登录会话", "ok": logged > 0,
-                   "detail": f"{logged} 个已登录" if logged else "全部需要重新登录"})
+    logged = sum(1 for item in enabled if item["loggedIn"])
+    expired = sum(1 for item in enabled if item.get("needsLogin"))
+    if not enabled:
+        detail = empty
+    elif logged:
+        detail = f"{logged} 个已登录"
+    elif not expired:
+        detail = "尚未登录"
+    elif expired == len(enabled):
+        detail = "全部需要重新登录"
+    else:
+        detail = f"{len(enabled) - expired} 个未登录，{expired} 个需重新登录"
+    checks.append({"name": "登录会话", "ok": logged > 0, "info": not enabled, "detail": detail})
 
     pyw = sched_mod.find_pythonw()
     checks.append({"name": "定时守护依赖", "ok": bool(pyw), "detail": pyw or "未找到 Python 运行时"})
 
-    sysb = system_browsers()
     checks.append({"name": "系统浏览器", "ok": True,
                    "detail": "Chrome " + ("有" if sysb["chrome"] else "无")
                              + " / Edge " + ("有" if sysb["msedge"] else "无")})
@@ -923,24 +998,34 @@ _balance_jobs: dict[str, dict] = {}
 
 
 def _balance_failure(job: dict, error: balance.SyncError) -> dict:
-    return {"state": "failed", "message": str(error), "started": job["started"],
+    return {"state": "failed", "reason": error.reason, "message": str(error), "started": job["started"],
             "summary": balance.record_failure(DATA_DIR, error)}
 
 
-def _expire_balance_syncs() -> None:
+def _expire_balance_syncs(accounts=None) -> None:
     now = time.monotonic()
-    for email, job in _balance_jobs.items():
+    logins = {row["email"].casefold(): row.get("lastLogin") or 0 for row in accounts or ()}
+    for email, job in list(_balance_jobs.items()):
+        if accounts is not None and (email.casefold() not in logins or
+                (job.get("started") and logins[email.casefold()] > job["started"] * 1000)):
+            _balance_jobs.pop(email)
+            continue
         if job["state"] == "syncing" and now >= job["deadline"]:
             _balance_jobs[email] = _balance_failure(job, balance.SyncError("timeout"))
 
 
-def start_balance_sync() -> dict:
+def start_balance_sync(expected_email=None) -> dict:
     accounts = acct.load()
     email = accounts.get("active")
     if not email:
         return {"ok": False, "msg": "请先选择账号"}
+    if expected_email is not None and (not isinstance(expected_email, str)
+                                       or expected_email.casefold() != email.casefold()):
+        return {"ok": False, "msg": "当前账号已切换，请在总览重新同步余额"}
+    if acct.login_in_progress():
+        return {"ok": False, "msg": "正在登录，请在登录完成后再同步余额"}
     with _balance_lock:
-        _expire_balance_syncs()
+        _expire_balance_syncs(accounts["accounts"])
         if any(job["state"] == "syncing" for job in _balance_jobs.values()):
             return {"ok": False, "msg": "已有余额同步正在进行"}
         job = {"state": "syncing", "started": time.time(), "deadline": time.monotonic() + balance.QUERY_TIMEOUT + 10}
@@ -953,7 +1038,7 @@ def start_balance_sync() -> dict:
                 _expire_balance_syncs()
                 if _balance_jobs.get(email) is not job:
                     return
-                if not any(a["email"] == email and (a.get("lastLogin") or 0) <= job["started"] * 1000
+                if not any(a["email"].casefold() == email.casefold() and (a.get("lastLogin") or 0) <= job["started"] * 1000
                            for a in acct.load(read_only=True)["accounts"]):
                     _balance_jobs.pop(email, None)
                     return
@@ -970,6 +1055,11 @@ def start_balance_sync() -> dict:
         with _balance_lock:
             _expire_balance_syncs()
             if _balance_jobs.get(email) is job:
+                if failure.reason == "needs_login":
+                    try:
+                        balance.mark_rejected(DATA_DIR, email, job["started"])
+                    except sqlite3.Error:
+                        pass  # The live status still reports the rejection.
                 _balance_jobs[email] = _balance_failure(job, failure)
 
     try:
@@ -1049,6 +1139,9 @@ def parse_log() -> dict:
         return _cache["data"]
 
     actions: list[dict] = []
+    # The status endpoint trims action details to 40 rows. Accumulate the entire
+    # day here so the small charts and the totals describe the same activities.
+    by_time = [{"count": 0, "points": 0} for _ in range(12)]
     errors: list[str] = []
     balance = start_balance = quota = None
     phase = "运行中"
@@ -1092,6 +1185,10 @@ def parse_log() -> dict:
                 title = title or TAG_NAMES.get(tag, "未命名活动")
                 actions.append({"time": stamp, "title": title,
                                 "points": gained, "balance": bal})
+                if stamp and int(stamp[:2]) < 24:
+                    bucket = by_time[int(stamp[:2]) // 2]
+                    bucket["count"] += 1
+                    bucket["points"] += gained
                 uncredited = RE_UNCREDITED_URL.search(line)
                 if uncredited and gained == 0 and (expected := int(uncredited.group(1))) > 0:
                     errors.append(f"{stamp} {title[:80]}：预期 +{expected} 分，实际 +0 分，积分未到账。".lstrip())
@@ -1114,6 +1211,7 @@ def parse_log() -> dict:
     data = {
         "actions": actions,
         "actionCount": len(actions),
+        "activityByTime": by_time,
         "balance": balance,
         "startBalance": start_balance,
         "gained": sum(a["points"] for a in actions),
@@ -1169,8 +1267,8 @@ def env_summary() -> dict:
 
 
 def browser_version() -> str:
-    found = sorted(BROWSER_ROOT.glob("chromium-*")) if BROWSER_ROOT.exists() else []
-    return found[-1].name if found else "未安装"
+    full = browser_download.complete_browser(ROOT)
+    return full.parents[1].name if full else "未安装"
 
 
 def _slim_log() -> dict:
@@ -1251,19 +1349,20 @@ def build_status() -> dict:
             row["health"]["failure"] = {"runId": run["id"], "at": run["finishedAt"] or run["startedAt"],
                                         "status": result["status"], "reason": result.get("mobileNotice") or result.get("phase") or run["reason"]}
     with _balance_lock:
-        _expire_balance_syncs()
+        _expire_balance_syncs(accounts["items"])
+        for row in accounts["items"]:
+            if _balance_jobs.get(row["email"], {}).get("reason") == "needs_login":
+                row.update(loggedIn=False, needsLogin=True)
         active = accounts.get("active")
         job = _balance_jobs.get(active, {})
-        if job.get("state") == "failed" and job.get("started") and any(
-                row["email"] == active and (row.get("lastLogin") or 0) > job["started"] * 1000
-                for row in accounts["items"]):
-            _balance_jobs.pop(active, None)
-            job = {}
         synced = {key: value for key, value in job.items() if key not in ("deadline", "started")}
+        if synced.get("state") == "syncing":
+            synced["remaining"] = max(1, int(job["deadline"] - time.monotonic()) + 1)
     try:
         notices = run_history.read_notifications(DATA_DIR)
     except (OSError, sqlite3.Error):
         notices = {"unread": 0, "muted": []}
+    browser = browser_version()
     return {
         "running": state is not None,
         "runningBy": state,
@@ -1283,6 +1382,13 @@ def build_status() -> dict:
         "ui": dict(_ui_state),
         "cacheBytes": cache_size(),
         "latestRun": active_run or latest,
+        "recentRuns": [{
+            **{key: run[key] for key in ("id", "source", "startedAt", "finishedAt", "mode",
+                                         "scheduleKind", "status", "points", "pointsOutcome")},
+            "script": {key: run["script"].get(key) for key in ("trigger", "automatic")} if run["script"] else None,
+        } for run in history[:3]],
+        "balanceTrend": acct.balance_trend(accounts["items"], history),
+        "today": datetime.now().date().isoformat(),
         "progress": run_history.progress(DATA_DIR, active_run, history) if active_run else None,
         "balanceSync": synced,
         "noticeCount": notices["unread"],
@@ -1293,9 +1399,9 @@ def build_status() -> dict:
             "nodeOk": NODE is not None and NODE.is_file(),
             "platform": "windows" if WINDOWS else "docker" if CONTAINER else "linux",
             "entryOk": ENTRY.exists(),
-            "browser": browser_version(),
+            "browser": browser,
             "runtime": {"port": PORT, "dataDir": str(DATA_DIR), "container": CONTAINER,
-                        "browserPath": browser_version()},
+                        "browserPath": browser},
         },
     }
 
@@ -1321,6 +1427,8 @@ def start_run(only: str | list[str] | None = None, *, retry_account: bool = Fals
         # 定时守护可能已经拉起任务，避免同时跑两份抢同一个账号
         if run_state() is not None:
             return {"ok": False, "msg": "已有任务在运行（可能由定时任务启动）"}
+        if acct.login_in_progress():
+            return {"ok": False, "msg": "请等待登录完成后再启动任务"}
         if problem := task_preflight(only):
             return problem
         _cache["key"] = None
@@ -1410,6 +1518,66 @@ def stop_run() -> dict:
         return {"ok": True, "stopped": ext}
 
 
+# Keep the small, final responses available for slow clients without retaining credentials.
+_switch_lock = threading.Lock()
+_switch_results: dict[str, dict] = {}
+_pending_switch: tuple[str, str] | None = None
+
+
+def _switch_status(job: str) -> dict:
+    with _switch_lock:
+        return _switch_results.get(job, {"ok": False, "msg": "切换记录已失效，请刷新确认当前账号。"})
+
+
+def _switch_account(email: str) -> dict:
+    global _pending_switch
+    if not email or len(email) > 512:
+        return {"ok": False, "msg": "账号不存在或已移除"}
+    if WINDOWS:
+        return {"ok": acct.switch(email, sync_env=True)}
+
+    def commit():
+        global _pending_switch
+        result = {"ok": False, "msg": "切换未完成，请刷新确认当前账号。"}
+        try:
+            if acct.switch(email, sync_env=True):
+                result = {"ok": True}
+            else:
+                result = {"ok": False, "msg": "账号不存在或已移除"}
+        except acct.AccountStoreError as exc:
+            result = {"ok": False, "msg": str(exc)}
+        except Exception:
+            pass  # Do not forward paths, account values or credentials.
+        finally:
+            with _switch_lock:
+                _switch_results[job] = result
+                _pending_switch = None
+            done.set()
+
+    key = email.strip().lower()
+    with _switch_lock:
+        if _pending_switch is not None:
+            current, target = _pending_switch
+            if key == target:
+                return _switch_results[current]
+            return {"ok": False, "msg": "正在保存上次切换，请稍后再试。"}
+        job = secrets.token_hex(12)
+        done = threading.Event()
+        if len(_switch_results) >= 16:
+            del _switch_results[next(iter(_switch_results))]
+        _pending_switch = (job, key)
+        _switch_results[job] = {"pending": True, "job": job}
+        try:
+            threading.Thread(target=commit, name="account-switch", daemon=False).start()
+        except RuntimeError:
+            del _switch_results[job]
+            _pending_switch = None
+            return {"ok": False, "msg": "暂时无法切换账号，请重试。"}
+    # Preserve the existing synchronous response for normal disks.
+    done.wait(1.0)
+    return _switch_status(job)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -1477,6 +1645,9 @@ class Handler(BaseHTTPRequestHandler):
         self._strip_token_param()
         try:
             self._route_get()
+        except acct.AccountStoreError as exc:
+            self._send(503, json.dumps({"ok": False, "accountError": True, "msg": str(exc)},
+                                       ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
         except Exception as exc:  # noqa: BLE001
             try:
                 self._send(500, json.dumps({"ok": False, "msg": str(exc)}, ensure_ascii=False).encode("utf-8"),
@@ -1508,15 +1679,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"report": report, "fields": diagnostics.REPORT_FIELDS}, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
-        if self.path in ("/api/update/check", "/api/update/status", "/api/settings/backup"):
-            if self.path == "/api/update/check":
-                result = UPDATE_DOWNLOADS.check(portable_version())
-                if not WINDOWS:
-                    result["canDownload"] = False
-                if result.get("updateAvailable"):
-                    run_history.record_notice(DATA_DIR, "update", "发现新版本",
-                                              f"Rewards Panel v{result['latest']} 可下载",
-                                              event=f"update:{result['latest']}")
+        if self.path in ("/api/update/check", "/api/update/auto", "/api/update/status", "/api/settings/backup"):
+            if self.path in ("/api/update/check", "/api/update/auto"):
+                result = check_updates(automatic=self.path == "/api/update/auto")
             elif self.path == "/api/update/status":
                 result = UPDATE_DOWNLOADS.status()
             else:
@@ -1588,6 +1753,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(BROWSER_DOWNLOAD.status(), ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
+        if self.path.startswith("/api/accounts/switch-status?"):
+            job = parse_qs(urlsplit(self.path).query).get("job", [""])[0]
+            self._send(200, json.dumps(_switch_status(job), ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
         if self.path.startswith("/api/accounts"):
             self._send(200, json.dumps(acct.summary(), ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
@@ -1611,7 +1781,14 @@ class Handler(BaseHTTPRequestHandler):
                        "application/json; charset=utf-8")
             return
         if self.path.startswith("/api/prefs"):
-            self._send(200, json.dumps({**get_prefs(), "taskDirect": run_history.task_direct(DATA_DIR)}, ensure_ascii=False).encode("utf-8"),
+            with _prefs_lock:
+                stored = _read_prefs()
+                settings = {**get_prefs(), "closeConfigured": "keepInTray" in stored}
+                if WINDOWS:
+                    settings["autoCheckUpdates"] = stored.get("autoCheckUpdates") is True
+                    settings["browserDirect"] = stored.get("browserDirect") is True
+                    settings["lastUpdateCheck"] = stored.get("lastUpdateCheck")
+            self._send(200, json.dumps({**settings, "taskDirect": run_history.task_direct(DATA_DIR)}, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
         if self.path.startswith("/api/actions"):
@@ -1641,11 +1818,12 @@ class Handler(BaseHTTPRequestHandler):
             target = (base / rel).resolve()
             if target.is_file() and base in target.parents:
                 ctype = {".png": "image/png", ".ico": "image/x-icon",
-                         ".svg": "image/svg+xml"}.get(target.suffix.lower(),
+                         ".css": "text/css; charset=utf-8", ".webp": "image/webp",
+                         ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}.get(target.suffix.lower(),
                                                       "application/octet-stream")
                 self._send(200, target.read_bytes(), ctype)
                 return
-        if self.path in ("/", "/index.html", "/?desktop=1"):
+        if self.path in ("/", "/index.html", "/?desktop=1", "/?desktop=1&frame=browser"):
             self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
             return
         self._send(404, b"not found", "text/plain")
@@ -1828,23 +2006,21 @@ class Handler(BaseHTTPRequestHandler):
             email = body.get("email") if isinstance(body, dict) else None
             if not isinstance(email, str):
                 result = {"ok": False, "msg": "邮箱格式不对"}
-            elif body.get("existingOnly") is True:
+            else:
                 with _lock:
                     if run_state() is not None:
-                        result = {"ok": False, "msg": "请等当前任务结束后再重新登录"}
+                        result = {"ok": False, "msg": "请等当前任务结束后再登录"}
                     else:
-                        result = acct.start_login(email, existing_only=True)
-            else:
-                result = acct.start_login(email)
+                        result = acct.start_login(email, existing_only=body.get("existingOnly") is True)
         elif self.path == "/api/accounts/update":
             result = acct.update(str(body.get("email", "")), body.get("fields") or {})
             if result.get("ok"):
                 acct.write_env()
         elif self.path == "/api/accounts/switch":
-            ok = acct.switch(str(body.get("email", "")))
-            if ok:
-                acct.write_env()
-            result = {"ok": ok}
+            result = _switch_account(str(body.get("email", "")))
+            if result.get("pending"):
+                self._send(202, json.dumps(result).encode("utf-8"), "application/json; charset=utf-8")
+                return
         elif self.path == "/api/accounts/remove":
             ok = acct.remove(str(body.get("email", "")))
             if ok:
@@ -1882,17 +2058,18 @@ class Handler(BaseHTTPRequestHandler):
         elif match := re.fullmatch(r"/api/notifications/(read|clear|preferences)", self.path):
             result = run_history.change_notifications(DATA_DIR, match[1], body.get("muted"))
         elif self.path == "/api/balance/sync":
-            result = start_balance_sync()
+            result = start_balance_sync(body.get("email") if isinstance(body, dict) else None)
         elif self.path == "/api/logs/prune":
             result = prune_old_logs()
         elif self.path == "/api/network/check":
             result = check_task_network()
-        elif self.path == "/api/network/direct":
+        elif self.path == "/api/network/direct" or (WINDOWS and self.path == "/api/network/browser-direct"):
             if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
                 result = {"ok": False, "msg": "无效的直连设置"}
             else:
                 try:
-                    save_prefs({"taskDirect": body["enabled"]})
+                    key = "browserDirect" if self.path.endswith("/browser-direct") else "taskDirect"
+                    save_prefs({key: body["enabled"]})
                     result = {"ok": True}
                 except OSError:
                     result = {"ok": False, "msg": "直连设置保存失败"}
@@ -1956,7 +2133,7 @@ def _schedule_monitor() -> None:
         time.sleep(30)
 
 
-def main() -> None:
+def prepare_backend() -> None:
     if not WINDOWS and not TOKEN:
         raise RuntimeError("无法创建面板令牌，请检查数据目录权限")
     seed_config()
@@ -1973,6 +2150,10 @@ def main() -> None:
     print(f"Rewards 面板: http://127.0.0.1:{PORT}")
     print(f"应用根: {ROOT}")
     print(f"数据目录: {DATA_DIR}")
+
+
+def main() -> None:
+    prepare_backend()
     address = "0.0.0.0" if CONTAINER else "127.0.0.1"
     with ThreadingHTTPServer((address, PORT), Handler) as server:
         server.serve_forever()

@@ -1,0 +1,802 @@
+"""Focused Windows shell checks. No native windows, real tasks or account data."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+root = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(root), str(root / "panel")]
+sandbox = tempfile.TemporaryDirectory(prefix="rewards-desktop-")
+os.environ.update(REWARDS_DATA_DIR=sandbox.name, REWARDS_DISABLE_NATIVE_NOTIFICATIONS="1",
+                  REWARDS_PORT="0", REWARDS_TOKEN="test+token", REWARDS_APP_ROOT=str(root))
+
+import desktop
+import server
+import windows_tray
+import portable_launcher
+import update_install
+import updates
+import win32event
+
+
+def tearDownModule():
+    sandbox.cleanup()
+
+
+class DesktopTests(unittest.TestCase):
+    def test_backdrop_only_exposes_window_when_dwm_succeeds(self):
+        with patch.object(desktop, "native_glass_supported", return_value=False):
+            self.assertFalse(desktop.set_glass_backdrop(123, False, True))
+        with patch.object(desktop, "native_glass_supported", return_value=True), \
+                patch.object(desktop, "system_transparency_enabled", return_value=True) as transparency, \
+                patch.object(desktop.ctypes, "windll") as dll:
+            dwm = dll.dwmapi
+            attrs = []
+
+            def attribute(handle, key, value, size):
+                attrs.append((key, value._obj.value))
+                return 0
+
+            dwm.DwmSetWindowAttribute.side_effect = attribute
+            dwm.DwmExtendFrameIntoClientArea.return_value = 0
+            self.assertTrue(desktop.set_glass_backdrop(123, True, True))
+            self.assertEqual(attrs, [(20, 1), (38, 3)])
+            self.assertFalse(desktop.set_glass_backdrop(123, False, False))
+            self.assertEqual(attrs[-2:], [(20, 0), (38, 1)])
+            transparency.return_value = False
+            self.assertFalse(desktop.set_glass_backdrop(123, False, True))
+            self.assertEqual(attrs[-1], (38, 1))
+            transparency.return_value = True
+            dwm.DwmExtendFrameIntoClientArea.return_value = -1
+            self.assertFalse(desktop.set_glass_backdrop(123, True, True))
+
+    def setUp(self):
+        desktop.STATE.update(hidden=False, quitting=False)
+        desktop.PREFS.unlink(missing_ok=True)
+        self.window = Mock(x=-1250, y=40, width=1150, height=710, fullscreen=False)
+        self.window.native.WindowState = "Normal"
+        self.api = desktop.Api()
+        self.api.attach(self.window)
+        self.tray = Mock()
+        self.tray.start.return_value = True
+        self.stop = self.enterContext(patch.object(desktop, "stop_task"))
+        self.alert = self.enterContext(patch.object(desktop.ctypes, "windll")).user32.MessageBoxW
+        self.enterContext(patch.object(desktop, "_log"))
+
+    def test_first_alt_f4_and_always_ask(self):
+        for prefs in ({}, {"askOnClose": True, "keepInTray": False}):
+            server.save_prefs(prefs)
+            with patch.object(desktop.threading, "Thread") as worker:
+                self.assertFalse(self.api._on_closing(self.tray))
+                self.assertEqual(worker.call_args.kwargs["target"], self.api._ask_close)
+                worker.return_value.start.assert_called_once()
+        self.tray.start.assert_not_called()
+        self.stop.assert_not_called()
+
+    def test_explicit_choice_is_consumed_once(self):
+        server.save_prefs({"askOnClose": True, "keepInTray": False})
+        self.api.close("tray")
+        self.assertFalse(self.api._on_closing(self.tray))
+        self.assertIsNone(self.api._choice)
+        self.assertTrue(desktop.STATE["hidden"])
+        self.window.hide.assert_called_once()
+        self.assertEqual(desktop.close_policy(), "ask")
+        self.stop.assert_not_called()
+
+    def test_confirmation_when_page_unavailable(self):
+        self.window.evaluate_js.return_value = False
+        self.alert.return_value = 2
+        self.api._ask_close("first")
+        self.window.destroy.assert_not_called()
+        self.assertEqual(desktop.close_policy(), "first")
+
+    def test_tray_failure_keeps_tasks_unless_exit_confirmed(self):
+        server.save_prefs({"keepInTray": True})
+        self.tray.start.return_value = False
+        self.alert.return_value = 7
+        self.assertFalse(self.api._on_closing(self.tray))
+        self.window.hide.assert_not_called()
+        self.stop.assert_not_called()
+        self.assertFalse(desktop.STATE["quitting"])
+        self.alert.return_value = 6
+        self.assertTrue(self.api._on_closing(self.tray))
+        self.stop.assert_called_once()
+
+    def test_shutdown_bypasses_tray(self):
+        server.save_prefs({"keepInTray": True})
+        self.assertTrue(self.api._on_closing(self.tray, allow_tray=False))
+        self.tray.start.assert_not_called()
+        self.stop.assert_called_once()
+
+    def test_explorer_restart_recovery(self):
+        tray = windows_tray.Tray(desktop.ICO, Mock(), None, None, None, None, Mock(), open_rewards=None)
+        tray.registered = True
+        with patch.object(tray, "_add_icon", side_effect=windows_tray.Win32Error(1, "test", "error")), \
+                patch.object(windows_tray.threading, "Thread") as worker:
+            tray._restore_icon()
+            self.assertFalse(tray.registered)
+            self.assertEqual(worker.call_args.kwargs["target"], tray.open_panel)
+            worker.return_value.start.assert_called_once()
+
+    def test_position_and_work_area(self):
+        primary = (0, 0, 1600, 960)
+        left = (-1400, 0, 0, 850)
+        saved = (-1250, 40, 1150, 710)
+        self.assertEqual(desktop.fit_geometry(*saved, [primary, left]), saved)
+        self.assertEqual(desktop.fit_geometry(*saved, [primary]), (225, 125, 1150, 710))
+        self.assertEqual(desktop.fit_geometry(-32000, -32000, 1320, 900, [(0, 0, 980, 640)]),
+                         (0, 0, 980, 640))
+        self.assertEqual(desktop.fit_geometry(450, -100, 1200, 820, [primary]), (400, 0, 1200, 820))
+
+    def test_geometry_preserves_normal_window(self):
+        server.save_prefs({"theme": "dark", "winDelta": {"w": 25, "h": 25}})
+        desktop.save_geometry(self.window)
+        self.window.x = -32000
+        for state in ("Maximized", "Minimized", "Normal"):
+            self.window.native.WindowState = state
+            desktop.save_geometry(self.window)
+        self.assertEqual(server._read_prefs()["win"], {"x": -1250, "y": 40, "w": 1150, "h": 710})
+        self.assertEqual(server._read_prefs()["theme"], "dark")
+
+    def test_os_maximize(self):
+        self.window.native.WindowState = "Maximized"
+        self.assertFalse(self.api.drag())
+        self.api.toggle_max()
+        self.window.restore.assert_called_once()
+        self.window.maximize.assert_not_called()
+
+    def test_occupied_port_never_opens_panel(self):
+        with desktop.DesktopServer(("127.0.0.1", 0), server.Handler) as other, \
+                patch.object(desktop, "PORT", other.server_port), patch.object(server, "prepare_backend") as prepare:
+            with self.assertRaisesRegex(RuntimeError, str(other.server_port)):
+                desktop.start_backend()
+            prepare.assert_not_called()
+
+    def test_local_panel_entry(self):
+        with patch.object(server, "prepare_backend"):
+            listener = desktop.start_backend()
+        try:
+            with patch.object(desktop, "URL", f"http://127.0.0.1:{listener.server_port}"):
+                for chromium in (True, False):
+                    with desktop._local_http.open(desktop.page_url(chromium=chromium), timeout=3) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertIn("rw_token=test+token", response.headers["Set-Cookie"])
+                        self.assertIn(b"closeFromPanel", response.read())
+                self.assertIn("closeConfigured", desktop.api("/api/prefs"))
+        finally:
+            listener.shutdown()
+            listener.server_close()
+
+    def test_instance_only_activates_after_ready(self):
+        with patch.object(desktop, "start_backend") as start, patch.object(desktop, "activate_existing", return_value=True) as activate:
+            def simulate(mark_ready):
+                mark_ready()
+                return desktop.main()
+
+            with patch.object(desktop, "run_desktop", side_effect=simulate):
+                self.assertEqual(desktop.main(), 0)
+            start.assert_called_once()
+            activate.assert_called_once()
+
+
+class AccountStoreTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory(dir=sandbox.name))
+        self.data = Path(folder)
+        self.path = self.data / "accounts.json"
+        self.backup = self.data / "accounts.json.bak"
+        self.store = server.acct
+        self.valid = {"accounts": [{"email": "fixture@example.invalid"}]}
+        self.legacy = self.data / ".env"
+
+    def test_first_run(self):
+        self.assertEqual(self.store.load(self.data, read_only=True)["accounts"], [])
+        self.assertFalse(self.path.exists())
+        self.legacy.write_text("ACCOUNT_1_EMAIL=old@example.invalid")
+        for readonly in (True, False, False):
+            self.assertEqual(self.store.load(self.data, read_only=readonly)["active"], "old@example.invalid")
+            self.assertEqual(self.path.exists(), not readonly)
+        self.assertFalse(self.backup.exists())
+
+    def test_corruption_is_never_migrated_or_saved_over(self):
+        backup = json.dumps(self.valid).encode()
+        for legacy in (False, True):
+            if legacy:
+                self.legacy.write_text("ACCOUNT_1_EMAIL=old@example.invalid")
+            for raw in (b'{"accounts":', b'[]', b'{"accounts":{}}', b'{"accounts":[null]}',
+                        b'{"accounts":[{}]}', b'{"accounts":[{"email":3}]}',
+                        b'{"accounts":[{"email":"a","enabled":"false"}]}',
+                        b'{"accounts":[{"email":"a","password":"enc:invalid"}]}'):
+                with self.subTest(raw=raw, legacy=legacy):
+                    self.path.write_bytes(raw)
+                    self.backup.write_bytes(backup)
+                    for readonly in (True, False, False):
+                        with self.assertRaisesRegex(OSError, "accounts.json"):
+                            self.store.load(self.data, read_only=readonly)
+                    with self.assertRaises(OSError):
+                        self.store.save(self.valid, self.data)
+                    self.assertEqual((self.path.read_bytes(), self.backup.read_bytes()), (raw, backup))
+
+    def test_migrate_plaintext_once(self):
+        self.valid["accounts"][0]["password"] = "fixture-only"
+        self.path.write_text(json.dumps(self.valid))
+        original = self.path.read_bytes()
+        self.store.load(self.data, read_only=True)
+        self.assertEqual(original, self.path.read_bytes())
+        self.store.load(self.data)
+        encrypted = self.path.read_bytes()
+        self.assertIn(b'enc:', encrypted)
+        self.assertEqual(self.store.load(self.data)["accounts"][0]["password"], "fixture-only")
+        self.assertEqual((self.path.read_bytes(), self.backup.read_bytes()), (encrypted, original))
+
+    def test_io_failure(self):
+        self.path.write_text(json.dumps(self.valid))
+        self.backup.write_bytes(b'{"accounts":[]}')
+        before = self.path.read_bytes(), self.backup.read_bytes()
+        with patch.object(Path, "open", side_effect=PermissionError):
+            with self.assertRaisesRegex(OSError, "accounts.json"):
+                self.store.load(self.data)
+        with patch.object(os, "replace", side_effect=PermissionError):
+            with self.assertRaises(OSError):
+                self.store.save({"accounts": []}, self.data)
+        self.assertEqual((self.path.read_bytes(), self.backup.read_bytes()), before)
+        self.assertEqual(set(self.data.iterdir()), {self.path, self.backup})
+
+    def test_locked_primary_can_be_retried(self):
+        original = json.dumps(self.valid).encode()
+        self.path.write_bytes(original)
+        with self.path.open("rb"), self.assertRaises(OSError):
+            self.store.save({"accounts": []}, self.data)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.backup.read_bytes(), original)
+        self.assertEqual(set(self.data.iterdir()), {self.path, self.backup})
+        self.store.save({"accounts": []}, self.data)
+        self.assertEqual(self.store.load(self.data)["accounts"], [])
+        self.assertEqual(self.backup.read_bytes(), original)
+
+    def test_dpapi_error_does_not_reimport_or_write_plaintext(self):
+        self.legacy.write_text("ACCOUNT_1_EMAIL=old@example.invalid")
+        self.valid["accounts"][0]["password"] = "fixture-only"
+        with patch.object(self.store, "protect", side_effect=lambda text: text):
+            with self.assertRaises(OSError):
+                self.store.save(self.valid, self.data)
+        self.assertFalse(self.path.exists())
+        self.store.save(self.valid, self.data)
+        original = self.path.read_bytes()
+        self.assertNotIn(b"fixture-only", original)
+        with patch.object(self.store, "unprotect", return_value=""):
+            for readonly in (True, False):
+                with self.assertRaises(OSError) as error:
+                    self.store.load(self.data, read_only=readonly)
+                self.assertNotIn("fixture-only", str(error.exception))
+                self.assertNotIn("enc:", str(error.exception))
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse(self.backup.exists())
+
+    def test_recovered_store_rejects_stale_task_environment(self):
+        (self.data / "config.json").write_bytes((root / "app/config.example.json").read_bytes())
+        emails = ["first@example.invalid", "second@example.invalid"]
+        env = dict(os.environ, REWARDS_DATA_DIR=str(self.data), REWARDS_EXPECTED_ACCOUNTS=json.dumps(emails))
+        command = [str(self.store.NODE), "-r", str(root / "task-data.cjs"), "-e", "process.exit(0)"]
+        self.legacy.write_text("ACCOUNT_1_EMAIL=old@example.invalid")
+        result = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=15,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("任务账号与当前账号配置不一致", result.stderr.decode("utf-8", "replace"))
+        self.legacy.write_text("ACCOUNT_1_EMAIL=second@example.invalid\nACCOUNT_2_EMAIL=first@example.invalid")
+        subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=15, check=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+
+    def test_orphan_backup(self):
+        self.backup.write_text(json.dumps(self.valid))
+        self.legacy.write_text("ACCOUNT_1_EMAIL=old@example.invalid")
+        with self.assertRaises(OSError):
+            self.store.load(self.data)
+        self.assertFalse(self.path.exists())
+
+    def test_corrupt_scheduled_run_stops_before_engine(self):
+        history = server.run_history
+        (self.data / "config.json").write_text("{}")
+        self.path.write_bytes(b'{"accounts":')
+        self.legacy.write_text("ACCOUNT_1_EMAIL=old@example.invalid")
+        with patch.object(history, "node_version", return_value=(True, "test")), \
+                patch.object(history, "bundled_browser_available", return_value=True), \
+                patch.object(history, "participation", return_value="automatic"), \
+                patch.object(history, "_notify"), patch.object(history.subprocess, "Popen") as launch:
+            self.assertEqual(history.run(self.data, "daily"), history.PREFLIGHT_EXIT)
+            self.assertEqual(history.read(self.data)[0]["reason"], "无法读取账号配置")
+            launch.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), b'{"accounts":')
+        self.assertFalse(self.backup.exists())
+
+    def test_concurrent_add(self):
+        from concurrent.futures import ThreadPoolExecutor
+        emails = [f"user-{i}@example.invalid" for i in range(12)]
+        self.store.load(self.data)
+        load, save = self.store.load, self.store.save
+        with patch.object(self.store, "load", wraps=lambda: load(self.data)), \
+                patch.object(self.store, "save", wraps=lambda data: save(data, self.data)), \
+                ThreadPoolExecutor(5) as pool:
+            list(pool.map(self.store.add, emails))
+        self.assertCountEqual([a["email"] for a in self.store.load(self.data)["accounts"]], emails)
+
+
+class BrowserInstallTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.browser = self.root / "browser"
+        self.home = self.root / "app"
+        manifest = self.home / "node_modules/patchright-core/browsers.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({"browsers": [
+            {"name": "chromium", "revision": "1000"},
+            {"name": "chromium-headless-shell", "revision": "1001"}]}))
+        self.full = self.browser / "chromium-1000/chrome-win64/chrome.exe"
+        self.shell = self.browser / "chromium_headless_shell-1001/chrome-headless-shell-win64/chrome-headless-shell.exe"
+        self.enterContext(patch.object(server, "ROOT", self.root))
+        self.enterContext(patch.object(server, "BROWSER_ROOT", self.browser))
+
+    def install(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+        (path.parents[1] / "INSTALLATION_COMPLETE").touch()
+
+    def test_stale_or_incomplete_browser_is_not_ready(self):
+        self.install(self.browser / "chromium-999/chrome-win64/chrome.exe")
+        self.full.parent.mkdir(parents=True)
+        self.full.touch()
+        self.assertEqual(server.browser_version(), "未安装")
+        self.assertFalse(server.system_browsers()["chromium"])
+        self.assertFalse(server.run_history.bundled_browser_available(self.root, headless=False))
+        self.install(self.full)
+        self.assertEqual(server.browser_version(), "未安装")
+        self.assertEqual(server.system_browsers()["chromium"], str(self.full))
+        self.assertFalse(server.browser_preferences()["bundledComplete"])
+        self.install(self.shell)
+        self.assertEqual(server.browser_version(), "chromium-1000")
+        self.assertTrue(server.browser_preferences()["bundledComplete"])
+
+    def test_download_repairs_stale_marker_and_requires_both_engines(self):
+        self.install(self.full)
+        self.install(self.shell)
+        self.shell.unlink()
+        download = server.browser_download.BrowserDownload()
+        download.state["mode"] = "fixture"
+        with patch.object(subprocess, "Popen") as launch:
+            proc = launch.return_value.__enter__.return_value
+            proc.returncode, proc.stdout = 0, []
+            download._run(Path("node"), self.home, self.browser, {})
+            self.assertEqual(download.status()["state"], "failed")
+            self.assertFalse((self.shell.parents[1] / "INSTALLATION_COMPLETE").exists())
+            self.assertTrue((self.full.parents[1] / "INSTALLATION_COMPLETE").exists())
+            self.install(self.shell)
+            download._run(Path("node"), self.home, self.browser, {})
+            self.assertEqual(download.status()["state"], "ready")
+            self.shell.unlink()
+            stale = download.status()
+            self.assertEqual(stale["state"], "failed")
+            self.assertNotIn("已安装", stale["message"])
+            self.assertIsNone(stale["percent"])
+            self.install(self.shell)
+            self.assertEqual(download.status()["state"], "ready")
+
+    def test_browser_version_reads_manifest_once(self):
+        self.install(self.full)
+        self.install(self.shell)
+        manifest = self.home / "node_modules/patchright-core/browsers.json"
+        with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+            app = server.build_status()["app"]
+            self.assertEqual(app["browser"], "chromium-1000")
+            self.assertEqual(app["runtime"]["browserPath"], app["browser"])
+            self.assertEqual(sum(call.args == (manifest,) for call in read.call_args_list), 1)
+
+
+class LoginBalanceTests(unittest.TestCase):
+    def test_selftest_counts_only_enabled_sessions(self):
+        disabled = {"enabled": False, "loggedIn": True}
+        fresh = {"enabled": True, "loggedIn": False, "needsLogin": False}
+        expired = dict(fresh, needsLogin=True)
+        active = dict(fresh, loggedIn=True)
+        for rows, message, ok, neutral in [
+            ([], "尚未添加账号", False, True),
+            ([disabled], "没有启用的账号", False, True),
+            ([disabled, fresh], "尚未登录", False, False),
+            ([disabled, expired], "全部需要重新登录", False, False),
+            ([fresh, expired], "1 个未登录，1 个需重新登录", False, False),
+            ([disabled, active], "1 个已登录", True, False),
+        ]:
+            with self.subTest(rows=rows), patch.object(server.acct, "summary", return_value={"items": rows}):
+                checks = {c["name"]: c for c in server.selftest()["checks"]}
+                session = checks["登录会话"]
+                self.assertEqual((session["detail"], session["ok"], session.get("info", False)),
+                                 (message, ok, neutral))
+                self.assertEqual(checks["可用账号"].get("info", False), neutral)
+
+    def test_selftest_optional_browser(self):
+        with patch.object(server, "browser_version", return_value="未安装"), \
+             patch.object(server, "system_browsers", return_value={"chrome": "chrome.exe", "msedge": ""}):
+            for channel in ("chrome", "chromium"):
+                with patch.object(server.run_history, "configured_browser_channel", return_value=channel):
+                    check = next(c for c in server.selftest()["checks"] if c["name"] == "内置内核")
+                    self.assertEqual(check.get("info", False), channel == "chrome")
+                    self.assertEqual(check["ok"], channel == "chrome")
+
+    def setUp(self):
+        self.email = 'Test@example.invalid'
+        self.account = server.acct
+        self.balance = server.balance
+        self.enterContext(patch.dict(self.account._jobs, {}, clear=True))
+        self.enterContext(patch.dict(server._balance_jobs, {}, clear=True))
+        desktop.PREFS.unlink(missing_ok=True)
+        self.account.save({"active": self.email, "accounts": [{"email": self.email}]})
+
+    def login(self, response):
+        def run(args, **options):
+            self.assertIn(self.email, args)
+            self.assertGreater(options["timeout"], 900)
+            if isinstance(response, Exception):
+                raise response
+            options["stdout"].write(json.dumps(response).encode())
+
+        with patch.object(self.account.subprocess, "run", side_effect=run), \
+                patch.object(self.account.run_history, "engine_browser_channel", return_value="msedge"), \
+                patch.object(self.account.threading, "Thread", side_effect=lambda target, daemon: Mock(start=target)):
+            result = self.account.start_login(self.email.lower(), existing_only=True)
+            self.assertTrue(result["ok"], result)
+            self.assertFalse(self.account.login_in_progress())
+            return self.account.job_status(result["job"])
+
+    def test_login_timeout_releases_slot_and_zero_is_saved(self):
+        timed_out = self.login(subprocess.TimeoutExpired("fixture", 1080))
+        self.assertEqual(timed_out["state"], "failed")
+        self.assertIn("超时", timed_out["msg"])
+        saved = self.login({"ok": True, "stage": "saved", "cookies": 1, "points": 0})
+        self.assertTrue(saved["balanceSaved"])
+        self.assertEqual(self.balance.recent(server.DATA_DIR)[self.email.lower()]["balance"], 0)
+
+    def test_login_missing_balance_and_proxy_failure(self):
+        saved = self.login({"ok": True, "stage": "saved", "cookies": 1, "points": None})
+        self.assertEqual(saved["state"], "saved")
+        self.assertFalse(saved["balanceSaved"])
+        result = self.login({"ok": False, "reason": "proxy_auth"})
+        self.assertEqual(result["msg"], self.balance.MESSAGES["proxy_auth"])
+
+    def test_login_saves_session_independently_of_unverified_points(self):
+        self.email = "Pending@example.invalid"
+        self.account.save({"active": self.email, "accounts": [{"email": self.email}]})
+        self.balance.save(server.DATA_DIR, self.email, 2107, 1, "online")
+        before = self.balance.recent(server.DATA_DIR)[self.email.lower()]
+        for reason in ("network", "rate_limited"):
+            saved = self.login({"ok": True, "stage": "saved", "cookies": 1,
+                                "points": None, "balanceReason": reason})
+            self.assertEqual(saved["state"], "saved")
+            self.assertFalse(saved["balanceSaved"])
+            self.assertEqual(saved["deferSync"], reason == "rate_limited")
+            self.assertIn("待确认", saved["msg"])
+            self.assertEqual(self.balance.recent(server.DATA_DIR)[self.email.lower()], before)
+        with patch.object(self.account, "_session_rows", return_value={self.email.lower(): {"desktop": 10}}), \
+                patch.object(server.threading, "Thread") as worker, \
+                patch.object(self.balance, "read", side_effect=self.balance.SyncError("balance_pending")):
+            self.assertTrue(server.start_balance_sync(self.email)["ok"])
+            worker.call_args.kwargs["target"]()
+            status = server.build_status()
+            self.assertEqual(status["balanceSync"]["reason"], "balance_pending")
+            self.assertTrue(status["accounts"]["items"][0]["loggedIn"])
+            self.assertEqual(self.balance.recent(server.DATA_DIR)[self.email.lower()], before)
+        for value in [840, 0]:
+            saved = self.login({"ok": True, "stage": "saved", "cookies": 1, "points": value})
+            self.assertTrue(saved["balanceSaved"])
+            self.assertEqual(self.balance.recent(server.DATA_DIR)[self.email.lower()]["balance"], value)
+
+    def test_relogin_clears_stale_sync_and_rejects_wrong_account(self):
+        for state in ("syncing", "failed"):
+            server._balance_jobs[self.email] = {"state": state, "started": 100, "deadline": 1}
+            server._expire_balance_syncs([{"email": self.email.lower(), "lastLogin": 101000}])
+            self.assertEqual(server._balance_jobs, {})
+        self.assertFalse(server.start_balance_sync('other@example.invalid')["ok"])
+        with patch.object(self.account, "login_in_progress", return_value=True):
+            self.assertFalse(server.start_balance_sync(self.email)["ok"])
+
+    def test_switch_during_sync_and_last_good_balance(self):
+        other = "other@example.invalid"
+        self.account.add(other)
+        self.balance.save(server.DATA_DIR, other, 701, 1, "online")
+        with patch.object(server.threading, "Thread") as worker, patch.object(self.balance, "read", return_value=303):
+            self.assertTrue(server.start_balance_sync(self.email)["ok"])
+            self.assertTrue(self.account.switch(other))
+            worker.call_args.kwargs["target"]()
+            with patch.object(self.balance, "read", side_effect=self.balance.SyncError("timeout")):
+                self.assertTrue(server.start_balance_sync(other)["ok"])
+                worker.call_args.kwargs["target"]()
+        balances = self.balance.recent(server.DATA_DIR)
+        self.assertEqual(balances[other]["balance"], 701)
+        self.assertEqual(balances[self.email.lower()]["balance"], 303)
+        self.assertEqual(self.account.load()["active"], other)
+
+    def test_sync_ready_commits_new_balance_and_login_state(self):
+        self.balance.save(server.DATA_DIR, self.email, 2107, 1, "online")
+        with patch.object(self.account, "_session_rows",
+                          return_value={self.email.lower(): {"desktop": 2000}}), \
+             patch.object(self.balance, "rejected_sessions", return_value={}), \
+             patch.object(server.threading, "Thread") as worker, \
+             patch.object(self.balance, "read", return_value=7314):
+            self.assertTrue(server.start_balance_sync(self.email)["ok"])
+            worker.call_args.kwargs["target"]()
+        with patch.object(self.account, "_session_rows",
+                          return_value={self.email.lower(): {"desktop": 2000}}), \
+             patch.object(self.balance, "rejected_sessions", return_value={}):
+            status = server.build_status()
+        item = next(row for row in status["accounts"]["items"]
+                    if row["email"].casefold() == self.email.lower())
+        self.assertEqual(status["balanceSync"]["state"], "ready")
+        self.assertEqual(status["balanceSync"]["balance"], 7314)
+        self.assertEqual((item["loggedIn"], item["needsLogin"], item["balance"]),
+                         (True, False, 7314))
+        self.assertGreater(item["balanceAt"], 1)
+
+    def test_sync_session_health_and_recovery(self):
+        self.email = "Health@example.invalid"
+        self.account.save({"active": self.email, "accounts": [{"email": self.email}]})
+        other = "healthy@example.invalid"
+        self.account.add(other)
+        self.balance.save(server.DATA_DIR, self.email, 4321, 1, "online")
+        sessions = {e.casefold(): {"desktop": 1000} for e in (other, self.email)}
+        self.enterContext(patch.object(self.account, "_session_rows", return_value=sessions))
+
+        def check(required, points=4321):
+            items = {row["email"]: row for row in server.build_status()["accounts"]["items"]}
+            self.assertTrue(items[other]["loggedIn"])
+            row = items[self.email]
+            self.assertEqual((row["loggedIn"], row["needsLogin"], row["balance"]),
+                             (not required, required, points))
+
+        def sync(reason=None):
+            with patch.object(server.threading, "Thread") as worker, patch.object(
+                    self.balance, "read", return_value=0, side_effect=self.balance.SyncError(reason) if reason else None):
+                self.assertTrue(server.start_balance_sync(self.email)["ok"])
+                worker.call_args.kwargs["target"]()
+
+        for reason in ("network", "timeout", "proxy_connection", "forbidden", "rate_limited", "unconfirmed"):
+            sync(reason)
+            check(False)
+        sync("needs_login")
+        check(True)
+        server._balance_jobs.clear()
+        check(True)
+        sync("timeout")
+        check(True)
+        sync()
+        check(False, 0)
+        sync("needs_login")
+        check(True, 0)
+        self.login({"ok": True, "stage": "saved", "cookies": 1})
+        check(False, 0)
+
+    def test_sync_deadline_and_error_redaction(self):
+        server._balance_jobs[self.email] = {"state": "syncing", "started": 1, "deadline": -1}
+        server._expire_balance_syncs()
+        self.assertEqual(server._balance_jobs[self.email]["reason"], "timeout")
+        error = self.balance.SyncError("tls", [
+            {"stage": "primary", "code": "TLS_HANDSHAKE_EOF", "url": self.email},
+            {"stage": "dashboard", "code": "secret", "status": 407}])
+        summary = error.summary(1000)
+        self.assertIn("TLS_HANDSHAKE_EOF", summary)
+        self.assertNotIn("secret", summary)
+        self.assertNotIn(self.email, summary)
+
+    def test_independent_proxy_preferences(self):
+        with patch.dict(os.environ, {"HTTPS_PROXY":"http://proxy.invalid", "REWARDS_BROWSER_DIRECT":"1"}):
+            server.save_prefs({"taskDirect": True})
+            env = self.balance.browser_env(server.DATA_DIR, server.BROWSER_ROOT)
+            self.assertEqual(env["REWARDS_BROWSER_DIRECT"], "0")
+            self.assertIn("HTTPS_PROXY", env)
+            server.save_prefs({"browserDirect": True, "taskDirect": False})
+            env = self.balance.browser_env(server.DATA_DIR, server.BROWSER_ROOT)
+            self.assertEqual(env["REWARDS_BROWSER_DIRECT"], "1")
+            self.assertNotIn("HTTPS_PROXY", env)
+            self.assertIn("HTTPS_PROXY", os.environ)
+            self.assertFalse(server.run_history.task_direct(server.DATA_DIR))
+
+    def test_balance_helper_exits_even_when_browser_close_hangs(self):
+        fixture = Path(sandbox.name) / "browser-stuck.cjs"
+        fixture.write_text("""
+            const path = require('node:path');
+            const lib = require.resolve(path.join(process.cwd(), 'app', 'node_modules', 'patchright'));
+            const dashboard = {userStatus:{isRewardsUser:true, availablePoints:37}};
+            const page = {goto:async url => ({
+                url:() => url, status:() => 200, headerValue:async () => null,
+                body:async () => Buffer.from(JSON.stringify({dashboard}))
+            })};
+            const browser = {
+                newContext:async () => ({newPage:async () => page, close:async () => {}}),
+                close:() => new Promise(() => {setInterval(() => {}, 60000)})
+            };
+            require.cache[lib] = {exports:{chromium:{launch:async () => browser}}};
+        """, encoding="utf-8")
+        result = subprocess.run([str(self.account.NODE), "-r", str(fixture), "panel/balance-browser.cjs"],
+                                cwd=root, input=b'{"cookies":[]}', capture_output=True, timeout=10,
+                                check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(json.loads(result.stdout), {"points": 37})
+
+    def test_login_rows_rollback_together(self):
+        script = """
+            const {saveSession}=require('./login.js'), {DatabaseSync}=require('node:sqlite');
+            const assert=require('node:assert/strict'), path=require('node:path');
+            const email='unit@example.invalid';
+            saveSession(email,{cookies:[],origins:[]});
+            const db=new DatabaseSync(path.join(process.env.REWARDS_DATA_DIR,'sessions','sessions.db'));
+            try {
+                db.exec("CREATE TRIGGER fail_mobile BEFORE UPDATE ON sessions WHEN NEW.platform='mobile' BEGIN SELECT RAISE(ABORT,'fixture'); END");
+                assert.throws(()=>saveSession(email,{cookies:[],origins:[],changed:true}),/fixture/);
+                const rows=db.prepare('SELECT storage_state FROM sessions WHERE email=?').all(email);
+                assert.equal(rows.length,2);
+                for(const row of rows) assert(!JSON.parse(row.storage_state).changed);
+            } finally { db.close(); }
+        """
+        subprocess.run([str(self.account.NODE), "--no-warnings", "-e", script], cwd=root,
+                       timeout=15, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+class WindowsStartAndUpdateTests(unittest.TestCase):
+    def setUp(self):
+        desktop.PREFS.unlink(missing_ok=True)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.folder = self.root / "updates"
+        self.folder.mkdir()
+        self.client = updates.UpdateDownloads(self.folder, self.root)
+        archive = io.BytesIO()
+        with ZipFile(archive, "w") as package:
+            for name in ("VERSION", "Rewards.exe", "panel/server.py", "desktop.py", "runtime/python/python.exe"):
+                file = self.root / name
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_text("1.0.0" if name == "VERSION" else "old")
+                package.writestr("RewardsPanel/" + name, "1.0.1" if name == "VERSION" else "new")
+        self.data = archive.getvalue()
+        self.asset = updates.Asset("v1.0.1", hashlib.sha256(self.data).hexdigest(), len(self.data))
+        self.target = self.client._archive(self.asset)
+        self.client._asset = self.asset
+        self.get = self.enterContext(patch.object(updates, "_get"))
+
+    def test_startup_signal_exit_and_timeout(self):
+        event = win32event.CreateEvent(None, True, False, None)
+        self.addCleanup(event.Close)
+        child = Mock()
+        child.poll.return_value = 91
+        with patch("builtins.print"):
+            self.assertEqual(portable_launcher.wait_for_desktop(child, event), 12)
+            child.poll.return_value = None
+            self.assertEqual(portable_launcher.wait_for_desktop(child, event, timeout=0), 12)
+        win32event.SetEvent(event)
+        self.assertEqual(portable_launcher.wait_for_desktop(child, event), 0)
+
+    def test_resume_onboarding(self):
+        server.save_prefs({"theme": "dark"})
+        self.assertTrue(server.update_guidance({"action": "defer"})["guidance"]["deferred"])
+        self.assertFalse(server.guidance_status()["modeSelected"])
+        saved = server.save_participation_choice("reminder", True)
+        self.assertFalse(saved["deferred"])
+        self.assertEqual(saved["setupMode"], "reminder")
+        self.assertTrue(server.update_guidance({"action": "complete", "mode": "reminder"})["ok"])
+        self.assertIsNone(server.guidance_status()["setupMode"])
+        self.assertEqual(server.get_prefs()["theme"], "dark")
+
+    def test_daily_check_opt_in_retry_and_manual_request(self):
+        with patch.object(server, "_local_exit", Mock()), patch.object(server.UPDATE_DOWNLOADS, "check") as check:
+            self.assertTrue(server.check_updates(automatic=True)["skipped"])
+            check.assert_not_called()
+            self.assertFalse(server.set_prefs({"autoCheckUpdates": "yes"})["ok"])
+            self.assertTrue(server.set_prefs({"autoCheckUpdates": True})["ok"])
+            check.side_effect = [{"ok": False}, {"ok": True}, {"ok": True}]
+            self.assertFalse(server.check_updates(automatic=True)["ok"])
+            self.assertTrue(server.check_updates(automatic=True)["ok"])
+            self.assertTrue(server.check_updates(automatic=True)["skipped"])
+            self.assertTrue(server.check_updates()["ok"])
+            self.assertEqual(check.call_count, 3)
+
+    def test_cache_recheck_and_recovery(self):
+        self.target.write_bytes(self.data)
+        self.client._download(self.asset)
+        self.get.assert_not_called()
+        self.assertTrue(self.client.status()["cached"])
+        update_install.verify_recovery(self.root, self.asset.tag)
+        with self.assertRaises(ValueError):
+            update_install.verify_recovery(self.root, "v1.0.2")
+        Path(self.client.status()["rollback"]).unlink()
+        self.assertFalse(self.client.install()["ok"])
+        self.assertEqual(self.client.status()["state"], "failed")
+
+    def test_wrong_digest_replaces_local_copy(self):
+        self.target.write_bytes(b"?" * len(self.data))
+        response = self.get.return_value.__enter__.return_value
+        response.geturl.return_value = self.asset.url
+        response.read.side_effect = [self.data, b""]
+        self.client._download(self.asset)
+        self.assertEqual(self.target.read_bytes(), self.data)
+        self.assertEqual(self.client.status()["state"], "ready")
+        self.assertFalse(self.client.status()["cached"])
+
+    def test_bad_zip_and_digest_never_install(self):
+        for payload, digest in ((b"!" * self.asset.size, self.asset.sha256), (b"bad", hashlib.sha256(b"bad").hexdigest())):
+            asset = updates.Asset(self.asset.tag, digest, len(payload))
+            response = self.get.return_value.__enter__.return_value
+            response.geturl.return_value = asset.url
+            response.read.side_effect = [payload, b""]
+            self.client._download(asset)
+            self.assertFalse(self.client.install()["ok"])
+            self.assertFalse(list(self.folder.glob("*.part")))
+            self.assertEqual((self.root / "Rewards.exe").read_text(), "old")
+
+    def test_recovery_denied_blocks_install(self):
+        self.target.write_bytes(self.data)
+        with patch.object(updates, "prepare_rollback", side_effect=PermissionError), \
+                patch.object(updates.subprocess, "Popen") as launch:
+            self.client._download(self.asset)
+            self.assertFalse(self.client.install()["ok"])
+            launch.assert_not_called()
+        self.assertEqual((self.root / "VERSION").read_text(), "1.0.0")
+
+    def test_locked_second_file_restores_first(self):
+        self.target.write_bytes(self.data)
+        changes = update_install.stage(self.root, self.folder, self.target, self.asset.tag, self.asset.sha256)
+        self.assertEqual(changes[0][0], Path("VERSION"))
+        with (self.root / changes[1][0]).open("rb"), self.assertRaises(PermissionError):
+            update_install.replace_files(self.root, self.folder, changes)
+        self.assertEqual((self.root / "VERSION").read_text(), "1.0.0")
+        self.assertEqual((self.root / "Rewards.exe").read_text(), "old")
+
+    def test_partial_download_never_replaces_recovery(self):
+        backup = self.folder / "rollback.zip"
+        backup.write_bytes(b"old")
+        response = self.get.return_value.__enter__.return_value
+        response.geturl.return_value = self.asset.url
+        response.read.side_effect = [self.data[:40], ConnectionResetError()]
+        self.client._download(self.asset)
+        self.assertEqual(self.client.status()["state"], "failed")
+        self.assertFalse(self.target.exists())
+        self.assertFalse(list(self.folder.glob("*.part")))
+        self.assertEqual(backup.read_bytes(), b"old")
+
+    def test_broken_recovery_metadata_does_not_break_startup(self):
+        with ZipFile(self.folder / "rollback.zip", "w") as backup:
+            backup.writestr("rewards-rollback.json", json.dumps([]))
+        self.assertTrue(updates.rollback_status(self.root)["invalid"])
+        updates.record_upgrade(self.root, "1.0.0")
+
+    def test_insufficient_disk_does_not_exit(self):
+        self.target.write_bytes(self.data)
+        self.client._download(self.asset)
+        with patch.object(updates.shutil, "disk_usage", return_value=Mock(free=1)), \
+                patch.object(updates.subprocess, "Popen") as launch:
+            self.assertIn("空间不足", self.client.install()["msg"])
+            self.assertFalse(self.client.installing())
+            launch.assert_not_called()
+
+    def test_interrupted_install_is_reported_after_restart(self):
+        self.target.write_bytes(self.data)
+        self.client._download(self.asset)
+        with patch.object(updates.subprocess, "Popen"):
+            self.assertTrue(self.client.install()["ok"])
+        self.assertNotIn("installResult", self.client.status())
+        restarted = updates.UpdateDownloads(self.folder, self.root)
+        self.assertIn("完成记录", restarted.status()["installResult"]["msg"])
+
+    def test_ready_package_invalidated_when_release_changes(self):
+        self.target.write_bytes(self.data)
+        self.client._download(self.asset)
+        with patch.object(updates, "check", return_value=({"ok": True}, None)):
+            self.client.check("1.0.0")
+        self.assertEqual(self.client.status()["state"], "idle")
+        self.assertFalse(self.client.install()["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

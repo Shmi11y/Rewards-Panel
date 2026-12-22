@@ -4,6 +4,9 @@
 !tools/
 tools/*
 !tools/patch-patchright.cjs
+!tools/engine-deps.cjs
+!tools/engine-package.json
+!tools/engine-package-lock.json
 !launch-linux.sh
 !VERSION
 !LICENSE
@@ -18,3 +21,14 @@ tools/*
 !assets/
 !assets/icon.png
 !assets/icon.ico
+!assets/ui/
+!assets/ui/**
+assets/ui/silver-*.webp
+
+!docs/
+docs/*
+!docs/upstream-MIT-LICENSE.txt
+!docs/octicons-MIT-LICENSE.txt
+!browser-assistant/
+browser-assistant/*
+!browser-assistant/LICENSE.txt

@@ -12,6 +12,32 @@ $staging = [IO.Directory]::CreateTempSubdirectory('rewards-build-')
 
 Push-Location $repo
 try {
+    $sourcePaths = @(
+        'README.md', 'VERSION', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'requirements.txt', 'Run-Task.bat',
+        ':(top,glob)*.py', ':(top,glob)*.js', ':(top,glob)*.cjs', 'panel', 'assets', 'browser-assistant', 'docs'
+    )
+    $files = git ls-files -- @sourcePaths
+    if ($LASTEXITCODE) { throw 'Failed to list tracked Windows package files' }
+    $omitted = @('assets/ui/silver-day.webp', 'assets/ui/silver-night.webp', 'docs/home-silver.png',
+        'docs/update-download.png', 'docs/about.png', 'docs/about-troubleshooting.png',
+        'docs/accounts-v015.jpg', 'docs/home-latest-v015.jpg', 'docs/home-latest.png', 'docs/home.png')
+    $files = $files | Where-Object { $_ -notin $omitted }
+    # Package tracked files only. Fail before downloading the runtime or compiling the engine.
+    $required = @(
+        'assets/icon.svg', 'assets/icon.ico', 'assets/icon.png', 'assets/ui/appearance.js',
+        'assets/ui/panel.css', 'assets/ui/tide.css', 'assets/ui/liquid-glass-kit.js',
+        'assets/ui/Tide-LICENSE.txt', 'assets/ui/Liquid-Glass-Kit-LICENSE.txt',
+        'docs/general.png', 'docs/home-minimal.png'
+    )
+    foreach ($style in 'liquid', 'minimal') {
+        $required += "assets/ui/$style-day.webp", "assets/ui/$style-night.webp"
+    }
+    $missing = @($required | Where-Object { $_ -cnotin $files -or -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+    $untracked = git ls-files --others --exclude-standard -- assets/ui
+    if ($LASTEXITCODE) { throw 'Failed to inspect Windows UI sources' }
+    if ($missing.Count -or $untracked) {
+        throw "Missing or untracked Windows assets. Check the source tree and Git index: $(($missing + @($untracked) | Sort-Object -Unique) -join ', ')"
+    }
     if (-not $BasePackage) {
         $BasePackage = Join-Path $staging.FullName 'base.zip'
         $baseUrl = 'https://github.com/Shmi11y/Rewards-Panel/releases/download/v0.1.22/RewardsPanel-windows-x64-lite.zip'
@@ -23,6 +49,11 @@ try {
     $payload = Join-Path $staging.FullName 'payload'
     Expand-Archive -LiteralPath $BasePackage -DestinationPath $payload
     $root = Join-Path $payload 'RewardsPanel'
+    # Older base packages include obsolete screenshots. Only ship current tracked docs.
+    $baseDocs = Join-Path $root 'docs'
+    if (Test-Path -LiteralPath $baseDocs) {
+        Move-Item -LiteralPath $baseDocs -Destination (Join-Path $staging.FullName 'base-docs')
+    }
     $upstream = 'https://github.com/huaisha1224/Microsoft-Rewards.git'
     # Match the upstream revision used by install-linux.sh.
     $revision = '65cc9773e1c096b994df74b2f8e34ef0b8769e18'
@@ -33,9 +64,12 @@ try {
     if ($LASTEXITCODE) { throw 'Failed to fetch the pinned engine' }
     git -C $engine checkout --detach FETCH_HEAD
     if ($LASTEXITCODE) { throw 'Failed to check out the pinned engine' }
+    $deps = Join-Path $PSScriptRoot 'engine-deps.cjs'
+    & node.exe $deps stage $engine
+    if ($LASTEXITCODE) { throw 'Engine release manifest check failed' }
     Push-Location $engine
     try {
-        npm.cmd ci --ignore-scripts
+        npm.cmd ci --include=dev --ignore-scripts
         if ($LASTEXITCODE) { throw 'Failed to install engine dependencies' }
         npm.cmd run build
         if ($LASTEXITCODE) { throw 'Failed to compile the engine' }
@@ -59,18 +93,14 @@ try {
     foreach ($file in 'package.json', 'package-lock.json', 'config.example.json') {
         Copy-Item -LiteralPath (Join-Path $engine $file) -Destination $app -Force
     }
-    $sourcePaths = @(
-        'README.md', 'VERSION', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'requirements.txt', 'Run-Task.bat',
-        ':(top,glob)*.py', ':(top,glob)*.js', ':(top,glob)*.cjs', 'panel', 'assets', 'browser-assistant', 'docs'
-    )
-    $files = git ls-files -- @sourcePaths
-    if ($LASTEXITCODE) { throw 'Failed to list tracked Windows package files' }
     foreach ($file in $files) {
         $destination = Join-Path $root $file
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $destination -Force
     }
 
+    & (Join-Path $app 'node.exe') $deps verify $app
+    if ($LASTEXITCODE) { throw 'Packaged engine dependency check failed' }
     # Exercise the packaged runtime and transitive imports before creating the ZIP.
     Push-Location $app
     try {

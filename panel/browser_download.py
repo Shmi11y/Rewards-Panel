@@ -1,12 +1,71 @@
 """On-demand Patchright installation. Do not persist proxy URLs or raw child output."""
 from __future__ import annotations
 
+import json
 import os
 import re
+import stat
 import subprocess
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
+
+
+def _paths(app_root: Path) -> tuple[Path | None, Path | None]:
+    manifest = app_root / "app/node_modules/patchright-core/browsers.json"
+    try:
+        rows = json.loads(manifest.read_bytes())["browsers"]
+        revisions = {row["name"]: row["revision"] for row in rows}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None
+
+    def path(name: str, binary: str) -> Path | None:
+        revision = revisions.get(name)
+        if not isinstance(revision, str) or not revision.isdecimal():
+            return None
+        folder = app_root / "browser" / f"{name.replace('-', '_')}-{revision}"
+        platform = "win64" if os.name == "nt" else "linux64"
+        return folder / f"{binary}-{platform}" / (binary + (".exe" if os.name == "nt" else ""))
+
+    return path("chromium", "chrome"), path("chromium-headless-shell", "chrome-headless-shell")
+
+
+def _has_binary(exe: Path) -> bool:
+    try:
+        info = exe.stat()
+    except FileNotFoundError:
+        return False
+    return (stat.S_ISREG(info.st_mode) and info.st_size > 0
+            and (os.name == "nt" or os.access(exe, os.X_OK)))
+
+
+def _installed(exe: Path | None) -> Path | None:
+    try:
+        if exe and (exe.parents[1] / "INSTALLATION_COMPLETE").is_file() and _has_binary(exe):
+            return exe
+    except OSError:
+        pass
+    return None
+
+
+def installed_browser(app_root: Path, *, headless: bool) -> Path | None:
+    full, shell = _paths(app_root)
+    return _installed(shell if headless else full)
+
+
+def complete_browser(app_root: Path) -> Path | None:
+    full, shell = _paths(app_root)
+    return _installed(full) if _installed(shell) else None
+
+
+def repair_markers(app_root: Path) -> None:
+    # Patchright skips a marked installation even if its executable disappeared.
+    for exe in _paths(app_root):
+        if exe is None:
+            continue
+        marker = exe.parents[1] / "INSTALLATION_COMPLETE"
+        if marker.is_file() and not _has_binary(exe):
+            marker.unlink(missing_ok=True)
 
 
 def download_env(root: Path, proxy: str) -> dict:
@@ -46,10 +105,15 @@ class BrowserDownload:
     def __init__(self):
         self.lock = threading.Lock()
         self.state = {"state": "idle"}
+        self._app_root = None
 
     def status(self):
         with self.lock:
-            return self.state.copy()
+            state, root = self.state.copy(), self._app_root
+        # The files can be moved or removed after a successful download.
+        if state["state"] == "ready" and root and not complete_browser(root):
+            state.update(state="failed", message="浏览器内核不完整或无法执行，请检查权限后重试下载", percent=None)
+        return state
 
     def start(self, node: Path, home: Path, root: Path, proxy: str):
         try:
@@ -85,6 +149,9 @@ class BrowserDownload:
         error = "安装失败，请检查网络和浏览器目录"
         component = "Chromium"
         try:
+            with self.lock:
+                self._app_root = home.parent
+            repair_markers(home.parent)
             cmd = [str(node), str(home / "node_modules/patchright/cli.js"), "install", "chromium"]
             with subprocess.Popen(cmd, cwd=home, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   encoding="utf-8", errors="replace",
@@ -103,11 +170,9 @@ class BrowserDownload:
                             if re.search(pattern, line, re.I):
                                 error = reason
                                 break
-            executable = "chrome-win64/chrome.exe" if os.name == "nt" else "chrome-linux64/chrome"
             if proc.returncode:
                 update(error, state="failed")
-            elif not any(marker.is_file() and (marker.parent / executable).is_file()
-                         for marker in root.glob("chromium-*/INSTALLATION_COMPLETE")):
+            elif not complete_browser(home.parent):
                 update("下载结束，未找到完整的浏览器内核，请重试", state="failed")
             else:
                 update("备用 Chromium 已安装", 100, "ready")

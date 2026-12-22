@@ -88,10 +88,13 @@ async function probe() {
     const checks = await Promise.all(['rewards.bing.com', 'www.bing.com', 'login.live.com', 'login.microsoftonline.com'].map(async host => {
         try {
             const response = await client.fetch('https://' + host + '/', {method: 'HEAD', redirect: 'manual'});
+            if (response.status === 407) return host + ' · 代理要求身份验证（HTTP 407）';
             return host + ' · HTTPS 已连接，站点返回 HTTP ' + response.status;
         } catch (error) {
             const text = String(error);
-            return host + ' · ' + (handshake.test(text) ? 'TLS 握手中断' : /certificate/i.test(text)
+            return host + ' · ' + (/407|proxy authentication/i.test(text) ? '代理要求身份验证'
+                : /proxy connection|tunnel connection|SOCKS/i.test(text) ? '代理连接失败'
+                : handshake.test(text) ? 'TLS 握手中断' : /certificate/i.test(text)
                 ? '证书验证失败' : /timeout|timed out/i.test(text) ? '连接超时' : '连接失败');
         }
     }));

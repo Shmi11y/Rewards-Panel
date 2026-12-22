@@ -5,6 +5,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Management;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 internal static class RestorePrevious
@@ -70,6 +72,48 @@ internal static class RestorePrevious
         }
     }
 
+    // These two releases share a desktop shell which treats any window titled
+    // "Rewards" as its own, even without a matching instance mutex. Only adapt
+    // the known original bytes in staging. Never rewrite the recovery point.
+    private static bool FixLegacyDesktop(string root, List<FileChange> changes)
+    {
+        var desktop = changes.SingleOrDefault(c => c.Destination.Equals(
+            Path.Combine(root, "desktop.py"), StringComparison.OrdinalIgnoreCase));
+        if (desktop == null)
+            return false;
+        string version = File.ReadAllText(changes.Single(c => c.Destination.Equals(
+            Path.Combine(root, "VERSION"), StringComparison.OrdinalIgnoreCase)).Staged).Trim();
+        if (version != "0.1.38" && version != "0.1.41")
+            return false;
+        using (var hash = SHA256.Create())
+        using (var stream = File.OpenRead(desktop.Staged))
+            if (BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") !=
+                "C225D03A03938A8DACAA508E5611256E86389658785E04C2A70E1EF10CFC3F21")
+                return false;
+
+        // Only the authenticated local API can activate a second launch.
+        // Icon and drag lookups in the old shell must also stay in this process.
+        const string ownWindow =
+            "def _own_window():\r\n" +
+            "    import win32gui, win32process, pywintypes\r\n" +
+            "    matches = []\r\n" +
+            "    def collect(hwnd, _):\r\n" +
+            "        try:\r\n" +
+            "            if win32process.GetWindowThreadProcessId(hwnd)[1] == os.getpid() and win32gui.GetWindowText(hwnd) == TITLE:\r\n" +
+            "                matches.append(hwnd)\r\n" +
+            "        except pywintypes.error:\r\n" +
+            "            pass  # Window closed during enumeration.\r\n" +
+            "    win32gui.EnumWindows(collect, None)\r\n" +
+            "    return next(iter(matches), 0)\r\n\r\n\r\n";
+        string source = File.ReadAllText(desktop.Staged)
+            .Replace("if activate_existing(run_id, wait=existing):", "if existing and activate_existing(run_id, wait=True):")
+            .Replace("if existing or (run_id is not None and port_open(PORT)):", "if existing or port_open(PORT):")
+            .Replace("user32.FindWindowW(None, TITLE)", "_own_window()")
+            .Replace("def activate_existing(", ownWindow + "def activate_existing(");
+        File.WriteAllText(desktop.Staged, source, new UTF8Encoding(false));
+        return true;
+    }
+
     private static void Restore(string root)
     {
         string folder = Path.Combine(root, "updates");
@@ -119,6 +163,7 @@ internal static class RestorePrevious
             if (!new[] {"VERSION", "Rewards.exe", "panel/server.py"}.All(
                     name => destinations.Contains(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)))))
                 throw new InvalidDataException("The recovery point is missing required program files.");
+            bool adapted = FixLegacyDesktop(root, changes);
             CheckProcesses(root);
             foreach (FileChange change in changes)
             {
@@ -138,6 +183,8 @@ internal static class RestorePrevious
             {
                 Console.WriteLine("The version was restored. Upgrade history could not be written.");
             }
+            if (adapted)
+                Console.WriteLine("Applied legacy desktop window isolation fix (desktop.py).");
             Console.WriteLine("Restored v" + version + ". Open Rewards.exe to continue.");
         }
         catch

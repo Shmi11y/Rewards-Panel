@@ -74,6 +74,28 @@ def windows_task_smoke(api, data, fixture, fetched):
     print("Windows ZIP: authenticated task start, bundled Chromium, local navigation, exit code, browser history and error summary passed")
 
 
+def check_panel_assets(html, cookie):
+    # Check the installed responses, including after reloading the Docker image.
+    # Linux needs to repair Chromium even when automatic task settings are disabled.
+    assert html.count(b'id="btnInstall"') == 1
+    before_install = html.split(b'id="btnInstall"', 1)[0]
+    assert before_install.count(b"<fieldset") == before_install.count(b"</fieldset>")
+    assert b"vista.svg" not in html
+    for name in ("panel.css", "tide.css", "appearance.js"):
+        assert f"/assets/ui/{name}".encode() in html, name
+    assert request("/assets/ui/appearance.js")[0] == 403
+    types = {".css": "text/css", ".js": "text/javascript", ".webp": "image/webp"}
+    files = ["panel.css", "tide.css", "appearance.js", "liquid-glass-kit.js"]
+    files.extend(f"{style}-{tone}.webp" for style in ("liquid", "minimal")
+                 for tone in ("day", "night"))
+    for name in files:
+        file = Path(__file__).resolve().parents[1] / "assets/ui" / name
+        code, headers, data = request(f"/assets/ui/{name}", headers={"Cookie": cookie})
+        assert code == 200 and data == file.read_bytes(), name
+        mime = next(v for k, v in headers if k.lower() == "content-type").split(";")[0]
+        assert mime == types[file.suffix], (name, mime)
+
+
 def main():
     platform, token_path = sys.argv[1:3]
     check_persistence = "--check-persistence" in sys.argv
@@ -96,6 +118,8 @@ def main():
     assert code == 200 and b"Rewards" in html
     cookie = next(value for name, value in headers if name.lower() == "set-cookie").split(";")[0]
 
+    check_panel_assets(html, cookie)
+
     def api(path, body=None):
         code, _, data = request(path, headers={"Cookie": cookie, "Content-Type": "application/json"}, body=body)
         assert code == 200, (path, code, data)
@@ -115,7 +139,8 @@ def main():
     assert api("/api/browser/install")["state"] == "idle"
     if check_persistence:
         assert status["schedule"]["paused"] and status["schedule"]["mode"] == "daily"
-        assert api("/api/prefs")["theme"] == "dark"
+        restored = api("/api/prefs")
+        assert restored["theme"] == "dark" and restored["finish"] == "minimal"
         for _ in range(44):
             if api("/api/schedule")["daemonAlive"]:
                 break
@@ -124,7 +149,33 @@ def main():
             raise RuntimeError("Restart did not recover the scheduler")
         return
 
-    assert api("/api/prefs")["taskDirect"] is False
+    prefs = api("/api/prefs")
+    assert prefs["finish"] == "liquid"
+    assert prefs["taskDirect"] is False
+    assert prefs["systemNotifications"] is True and not prefs["askOnClose"]
+    assert not api("/api/prefs", {"askOnClose": "false"})["ok"]
+    assert not api("/api/prefs", {"systemNotifications": 0})["ok"]
+    for invalid in ({"theme": "night"}, {"finish": True}, {"finish": "unknown"}, {"finish": "silver"}):
+        assert not api("/api/prefs", invalid)["ok"]
+    changes = {"theme": "auto", "finish": "minimal", "askOnClose": True, "keepInTray": True, "systemNotifications": False}
+    assert api("/api/prefs", changes)["ok"]
+    assert api("/api/prefs")["closeConfigured"]
+    backup = api("/api/settings/backup")["backup"]
+    assert changes.items() <= backup["interface"].items()
+    invalid_backup = {**backup, "interface": {**backup["interface"], "finish": "unknown"}}
+    assert not api("/api/settings/backup", invalid_backup)["ok"]
+    old_finish = {**backup, "interface": {**backup["interface"], "finish": "silver"}}
+    assert api("/api/settings/backup", old_finish)["ok"]
+    assert {**changes, "finish": "liquid"}.items() <= api("/api/prefs").items()
+    assert api("/api/settings/backup")["backup"]["interface"]["finish"] == "liquid"
+    assert api("/api/prefs", {"theme": "light", "finish": "liquid"})["ok"]
+    assert api("/api/settings/backup", backup)["ok"]
+    assert changes.items() <= api("/api/prefs").items()
+    legacy = {key: prefs[key] for key in ("theme", "onlyActive", "keepInTray")}
+    assert api("/api/settings/backup", {**backup, "interface": legacy})["ok"]
+    assert api("/api/prefs")["askOnClose"] is False
+    assert api("/api/prefs")["finish"] == "minimal"
+    assert api("/api/prefs", {"systemNotifications": True})["ok"]
     assert not api("/api/network/direct", {"enabled": "false"})["ok"]
     for enabled in (True, False):
         assert api("/api/network/direct", {"enabled": enabled})["ok"]

@@ -160,6 +160,16 @@ def replace_files(root, work, changes):
         raise
 
 
+def verify_recovery(root, tag):
+    with ZipFile(root / "updates" / "rollback.zip") as backup:
+        meta = json.loads(backup.read("rewards-rollback.json"))
+        current = (root / "VERSION").read_text(encoding="utf-8").strip()
+        required = {"RewardsPanel/VERSION", "RewardsPanel/Rewards.exe", "RewardsPanel/panel/server.py"}
+        if (meta.get("from") != current or meta.get("to") != tag
+                or not required.issubset(backup.namelist()) or backup.testzip() is not None):
+            raise ValueError("恢复点不完整或版本不匹配，请重新检查更新。")
+
+
 def main():
     root, archive, tag, digest, pid = sys.argv[1:]
     root = Path(root).resolve()
@@ -168,6 +178,7 @@ def main():
     applied = False
     restart = True
     try:
+        verify_recovery(root, tag)
         changes = stage(root, work, Path(archive), tag, digest)
         stop_and_wait(root, int(pid))
         replace_files(root, work, changes)

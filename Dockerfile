@@ -6,6 +6,7 @@ RUN apt-get update \
 WORKDIR /build
 COPY install-linux.sh ./
 COPY tools/patch-patchright.cjs ./tools/
+COPY tools/engine-deps.cjs tools/engine-package.json tools/engine-package-lock.json ./tools/
 RUN bash install-linux.sh --engine-only \
     && rm -rf app/.git app/src app/gui app/tampermonkey app/scripts
 
@@ -23,11 +24,15 @@ RUN apt-get update \
     && chmod 1777 /tmp/.X11-unix \
     && install -d -o node -g node -m 0700 data \
     && install -o node -g node -m 0600 /dev/null data/.keep \
-    && ln -s ../data/engine-logs app/logs \
-    && ln -s ../data/diagnostics app/diagnostics \
-    && ln -s data/panel-logs logs \
+    && install -d -o node -g node -m 0700 .runtime \
+    && ln -s ../data .runtime/data \
+    && ln -s ../.runtime/data/engine-logs app/logs \
+    && ln -s ../.runtime/data/diagnostics app/diagnostics \
+    && ln -s .runtime/data/panel-logs logs \
     && chmod -R a+rX browser
 COPY VERSION LICENSE THIRD-PARTY-NOTICES.md launch-linux.sh *.py *.js *.cjs ./
+COPY docs/upstream-MIT-LICENSE.txt docs/octicons-MIT-LICENSE.txt ./docs/
+COPY browser-assistant/LICENSE.txt ./browser-assistant/
 COPY panel ./panel
 COPY assets ./assets
 

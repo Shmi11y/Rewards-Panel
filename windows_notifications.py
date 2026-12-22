@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from hashlib import sha256
 import os
 import re
@@ -108,6 +109,12 @@ def show(root: Path, data: Path, run_id: int | None, title: str, message: str, *
     # APPDATA isolation alone does not isolate HKCU or the Windows notification service.
     if os.environ.get("REWARDS_DISABLE_NATIVE_NOTIFICATIONS") == "1":
         return
+    try:
+        prefs = json.loads((data / "prefs.json").read_bytes())
+        if isinstance(prefs, dict) and prefs.get("systemNotifications") is False:
+            return
+    except (OSError, ValueError):
+        pass
     if run_id is not None and not valid_run_id(run_id):
         raise ValueError("运行编号不合法")
     uri = REWARDS_DASHBOARD if reminder else f"{_register_protocol(root, data)}://run/{run_id}" if run_id is not None else ""

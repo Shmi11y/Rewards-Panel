@@ -29,7 +29,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 import account_holds
 import windows_notifications
-from panel import browser_script
+from panel import browser_download, browser_script
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -157,21 +157,7 @@ def engine_browser_choice(data: Path, paths: dict[str, str] | None = None) -> di
 
 
 def bundled_browser_available(root: Path, *, headless: bool) -> bool:
-    name = "chromium-headless-shell" if headless else "chromium"
-    manifest = root / "app/node_modules/patchright-core/browsers.json"
-    try:
-        revision = next(row["revision"] for row in json.loads(manifest.read_text(encoding="utf-8"))["browsers"]
-                        if row["name"] == name)
-    except (OSError, ValueError, KeyError, TypeError, StopIteration):
-        return False
-    if not isinstance(revision, str) or not revision.isdecimal():
-        return False
-    folder = root / "browser" / f"{name.replace('-', '_')}-{revision}"
-    if os.name == "nt":
-        relative = "chrome-headless-shell-win64/chrome-headless-shell.exe" if headless else "chrome-win64/chrome.exe"
-    else:
-        relative = "chrome-headless-shell-linux64/chrome-headless-shell" if headless else "chrome-linux64/chrome"
-    return (folder / relative).is_file()
+    return browser_download.installed_browser(root, headless=headless) is not None
 
 
 def _log_file(data: Path, run_id: int) -> Path:
@@ -850,7 +836,7 @@ LOG_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 LOG_ERROR = re.compile(r"^(?:\[[^\]\n]+\]\s+){2}(?:\[ERROR\]|ERROR\b)"
                        r"|^(?:(?:[A-Za-z]*Error|Error \[ERR_[A-Z_]+\]):\s|browserType\.launch:)", re.I)
 NETWORK_ERROR_HINTS = (
-    (re.compile(r"tls handshake (?:unexpected )?eof|unexpected\s*eof.*tls|socket disconnected before secure TLS", re.I),
+    (re.compile(r"tls handshake (?:unexpected )?eof|unexpected\s*eof.*tls|socket disconnected before secure TLS|\bERR_SSL_[A-Z_]+\b", re.I),
      "TLS 握手时连接中断。请在「关于 → 诊断与反馈」检查网络，核对代理线路或分流规则。已获得的积分无需重跑。"),
     (re.compile(r"\b(?:ERR_PROXY_AUTH_(?:REQUESTED|UNSUPPORTED)|ERR_INVALID_AUTH_CREDENTIALS)\b"
                 r"|\b407\s+Proxy Authentication Required\b", re.I),
@@ -858,7 +844,7 @@ NETWORK_ERROR_HINTS = (
     (re.compile(r"\bERR_(?:PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|NO_SUPPORTED_PROXIES|"
                 r"PROXY_UNABLE_TO_CONNECT_TO_DESTINATION|SOCKS_CONNECTION_(?:FAILED|HOST_UNREACHABLE))\b", re.I),
      "浏览器无法通过代理建立连接。请检查代理客户端是否在线，以及账号设置中的代理地址和端口是否正确。"),
-    (re.compile(r"\b(?:ERR_CERT_[A-Z_]+|ERR_PROXY_CERTIFICATE_INVALID|ERR_SSL_[A-Z_]+|SELF_SIGNED_CERT_IN_CHAIN|"
+    (re.compile(r"\b(?:ERR_CERT_[A-Z_]+|ERR_PROXY_CERTIFICATE_INVALID|SELF_SIGNED_CERT_IN_CHAIN|"
                 r"DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|"
                 r"CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID)\b", re.I),
      "浏览器无法验证连接的证书。请检查系统时间；若代理正在检查 HTTPS，请联系代理服务或网络管理员。"),
@@ -1429,7 +1415,15 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
     except ValueError:
         problem = ("无法读取账号配置", [])
     else:
-        problem = task_preflight(ROOT, data, only, lambda: account_store.load(data, read_only=True))
+        def load_for_run():
+            snapshot = account_store.load(data, read_only=True)
+            if only is None:
+                # An interrupted settings change can leave an older .env on disk.
+                enabled.extend(row["email"].lower() for row in snapshot["accounts"] if row.get("enabled", True))
+            return snapshot
+
+        enabled = []
+        problem = task_preflight(ROOT, data, only, load_for_run)
     if problem:
         reason, accounts = problem
         status = _finish(data, run_id, "failed", accounts, None, PREFLIGHT_EXIT, reason)
@@ -1449,6 +1443,8 @@ def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind:
             env = dict(os.environ, REWARDS_DATA_DIR=str(data), REWARDS_APP_ROOT=str(ROOT),
                        PLAYWRIGHT_BROWSERS_PATH=str(ROOT / "browser"), REWARDS_RUN_EVENTS=str(events),
                        NODE_NO_WARNINGS="1", REWARDS_RUN_ID=str(run_id))
+            if only is None:
+                env["REWARDS_EXPECTED_ACCOUNTS"] = json.dumps(enabled)
             env = task_network_env(data, env)
             browser_paths = windows_browser_paths() if os.name == "nt" else None
             browser = engine_browser_choice(data, browser_paths)

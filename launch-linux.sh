@@ -5,7 +5,12 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 export REWARDS_DATA_DIR="${REWARDS_DATA_DIR:-$PWD/data}"
 export REWARDS_PORT="${REWARDS_PORT:-8765}"
 if [[ ${REWARDS_CONTAINER:-} == 1 ]]; then
-    mkdir -p "$REWARDS_DATA_DIR/engine-logs" "$REWARDS_DATA_DIR/panel-logs" "$REWARDS_DATA_DIR/diagnostics"
+    mkdir -p -- "$REWARDS_DATA_DIR/engine-logs" "$REWARDS_DATA_DIR/panel-logs" "$REWARDS_DATA_DIR/diagnostics"
+    # Redirect the three image links without granting node write access to the app directories.
+    REWARDS_DATA_DIR="$(realpath -e -- "$REWARDS_DATA_DIR")"
+    if [[ ! .runtime/data -ef "$REWARDS_DATA_DIR" ]]; then
+        ln -sfnT -- "$REWARDS_DATA_DIR" .runtime/data
+    fi
     export DISPLAY=:99
     Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac &
     for attempt in {1..40}; do

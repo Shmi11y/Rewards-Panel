@@ -10,6 +10,8 @@ on:
       - '**.cjs'
       - 'launcher/**'
       - 'panel/**'
+      - 'assets/**'
+      - 'VERSION'
       - 'Dockerfile'
       - 'compose.yaml'
       - '.dockerignore'
@@ -23,7 +25,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,11 +35,19 @@ jobs:
         shell: bash
         run: |
           bash install-linux.sh --with-deps
-          tar --exclude='app/.git' --exclude='__pycache__' \
+          tar --exclude='app/.git' --exclude='__pycache__' --exclude='assets/ui/silver-*.webp' \
             -czf RewardsPanel-linux-x64.tar.gz \
             VERSION LICENSE THIRD-PARTY-NOTICES.md README.md \
             Dockerfile compose.yaml .dockerignore \
-            install-linux.sh launch-linux.sh tools/patch-patchright.cjs panel assets \
+            docs/DEVELOPMENT.md docs/releases/v1.0.0.md \
+            docs/account-add.png docs/account-edit.png docs/account-remove.png docs/accounts-bulk.png docs/accounts.png \
+            docs/detail.png docs/diagnostics.png docs/general.png docs/home-account-health.png docs/home-compact.png \
+            docs/home-dark.png docs/home-minimal.png docs/home-overview.png docs/home-schedule-pause.png docs/home-schedule-recovery.png \
+            docs/logs.png docs/mode-automatic.png docs/mode-manual.png docs/mode-userscript-assistant.png docs/mode-userscript.png \
+            docs/notification-run.png docs/run-troubleshoot.png docs/runs.png docs/schedule.png docs/script-install-guide.png \
+            docs/settings-runtime.png docs/settings.png docs/startup-error.jpg docs/startup-progress.jpg docs/tray-menu.jpg \
+            browser-assistant/LICENSE.txt docs/octicons-MIT-LICENSE.txt docs/upstream-MIT-LICENSE.txt \
+            install-linux.sh launch-linux.sh tools/patch-patchright.cjs tools/engine-deps.cjs tools/engine-package.json tools/engine-package-lock.json panel assets \
             account_holds.py windows_notifications.py run_history.py scheduler.py \
             task-data.cjs task-network.cjs run-events.cjs account-guard.cjs login.js app browser
       - name: Test the extracted Linux archive
@@ -47,17 +57,33 @@ jobs:
           mkdir -p "$bundle"
           tar -xzf RewardsPanel-linux-x64.tar.gz -C "$bundle"
           cd "$bundle"
+          if compgen -G 'assets/ui/silver-*.webp' > /dev/null; then
+            echo 'Retired silver theme previews found in the Linux archive' >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          readme = Path("README.md").read_text(encoding="utf-8")
+          links = {target for target in re.findall(r"\]\(([^)#]+)", readme) if target.startswith("docs/")}
+          links |= {"docs/upstream-MIT-LICENSE.txt", "docs/octicons-MIT-LICENSE.txt", "browser-assistant/LICENSE.txt"}
+          missing = sorted(target for target in links if not Path(target).is_file())
+          if missing:
+              raise SystemExit("Missing README resources in Linux archive: " + ", ".join(missing))
+          PY
           docker compose config --quiet
           export PLAYWRIGHT_BROWSERS_PATH="$PWD/browser"
           node - < "$GITHUB_WORKSPACE/tools/smoke-browser.cjs"
           node - < "$GITHUB_WORKSPACE/tools/smoke-network.cjs"
+          python3 "$GITHUB_WORKSPACE/tools/test-scheduler.py" "$bundle"
+          python3 "$GITHUB_WORKSPACE/tools/test-account-switch.py" "$bundle"
           export REWARDS_DATA_DIR="$(mktemp -d)"
           bash launch-linux.sh > "$RUNNER_TEMP/rewards-linux.log" 2>&1 &
           panel_pid=$!
           trap 'kill "$panel_pid" 2>/dev/null || true; cat "$RUNNER_TEMP/rewards-linux.log"' EXIT
           python3 "$GITHUB_WORKSPACE/tools/smoke-panel.py" linux "$REWARDS_DATA_DIR/.api-token"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         with:
           name: linux-x64
           path: RewardsPanel-linux-x64.tar.gz
@@ -66,7 +92,7 @@ jobs:
 
   docker:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Build and test the Docker image
@@ -79,9 +105,13 @@ jobs:
             if docker compose exec -T rewards test -f /opt/rewards/data/.api-token; then break; fi
             sleep .25
           done
+          docker compose exec -T rewards sh -ec 'test -s docs/upstream-MIT-LICENSE.txt && test -s docs/octicons-MIT-LICENSE.txt && test -s browser-assistant/LICENSE.txt'
           docker compose exec -T rewards test -S /tmp/.X11-unix/X99
           docker compose exec -T rewards node - < tools/smoke-browser.cjs
           docker compose exec -T rewards node - < tools/smoke-network.cjs
+          docker run --rm -i --network none --entrypoint python3 rewards-panel:local -B - /opt/rewards < tools/test-scheduler.py
+          docker run --rm -i --network none --entrypoint python3 rewards-panel:local -B - /opt/rewards < tools/test-account-switch.py
+          docker run --rm -i --network none --entrypoint python3 rewards-panel:local -B - < tools/test-docker-data.py
           docker compose cp rewards:/opt/rewards/data/.api-token "$RUNNER_TEMP/rewards-token"
           python3 tools/smoke-panel.py docker "$RUNNER_TEMP/rewards-token"
           version=$(cat VERSION)
@@ -94,7 +124,7 @@ jobs:
           docker compose up -d --no-build
           python3 tools/smoke-panel.py docker "$RUNNER_TEMP/rewards-token" --check-persistence
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         with:
           name: docker-amd64
           path: RewardsPanel-docker-amd64.tar.gz
@@ -131,7 +161,7 @@ jobs:
           } | Sort-Object { [version]$_.tag_name.Substring(1) } -Descending | Select-Object -First 1
           if (-not $previous) { throw 'No earlier public Windows package is available' }
           $baselines = @($previous.tag_name)
-          if ($current -eq [version]'0.1.41') { $baselines = @('v0.1.38', 'v0.1.40') }
+          if ($current -eq [version]'1.0.0') { $baselines = @('v0.1.38', 'v0.1.41') }
           foreach ($tag in $baselines) {
             $baseline = $releases | Where-Object { $_.tag_name -eq $tag -and -not $_.draft -and -not $_.prerelease }
             $asset = $baseline.assets | Where-Object name -eq $name
@@ -145,7 +175,7 @@ jobs:
             if ($LASTEXITCODE) { throw "Portable update and rollback regression failed for $tag" }
           }
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         with:
           name: windows-x64
           path: RewardsPanel-windows-x64-lite.zip
@@ -153,7 +183,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [linux, docker, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -176,10 +206,19 @@ jobs:
         with:
           name: windows-x64
           path: dist
+      - name: Prepare release notes
+        run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [ -s "$notes" ]; then
+            cp "$notes" "$RUNNER_TEMP/release-notes.md"
+          else
+            printf 'Rewards Panel %s\n' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: Rewards Panel ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
             dist/RewardsPanel-linux-x64.tar.gz
             dist/RewardsPanel-docker-amd64.tar.gz

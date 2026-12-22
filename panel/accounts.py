@@ -24,14 +24,13 @@ from functools import lru_cache
 import json
 import os
 import re
-import shutil
 import sqlite3
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 
 import account_holds
 import run_history
@@ -105,8 +104,9 @@ def unprotect(token: str) -> str:
 RE_LOG_ACCOUNT = re.compile(r"\[([A-Za-z0-9._%+-]{1,20}\*{2,8})\]")
 RE_BALANCE = re.compile(r"\| (?:currentBalance|当前余额|现余额)=(\d+)(?=\s|$)")
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _jobs: dict[str, dict] = {}
+LOGIN_TIMEOUT = 18 * 60  # Includes browser startup, 15 minutes of interaction and shutdown.
 
 
 # ---------------------------------------------------------------- 存取
@@ -122,39 +122,95 @@ def _blank(email: str) -> dict:
     }
 
 
-def load(data_dir: Path = DATA_DIR, *, read_only: bool = False) -> dict:
-    account_file = data_dir / ACC_FILE.name
-    if account_file.exists():
+class AccountStoreError(OSError):
+    """Safe to display in the panel."""
+
+
+_RECOVERY = ("无法读取账号配置。请先备份 data 目录，检查权限及 Windows 用户是否正确，"
+             "确认 accounts.json.bak 有效后再用副本恢复 accounts.json。")
+
+
+def _validate(data: dict) -> None:
+    if not isinstance(data, dict) or not isinstance(data.get("accounts"), list):
+        raise ValueError
+    seen = set()
+    for row in data["accounts"]:
+        if not isinstance(row, dict) or not isinstance(row.get("email"), str):
+            raise ValueError
+        email = row["email"].strip().casefold()
+        if not email or email in seen or not isinstance(row.get("enabled", True), bool):
+            raise ValueError
+        seen.add(email)
+        if any(not isinstance(row.get(key, ""), str) for key in
+               (*SECRET_KEYS, "alias", "group", "recovery", "geo", "lang", "proxy_url", "proxy_user")):
+            raise ValueError
+        if any(type(row.get(key, False)) is not bool for key in ("proxy_http", "fp_mobile", "fp_desktop")):
+            raise ValueError
+        if type(row.get("proxy_port", "")) not in (str, int):
+            raise ValueError
+    active = data.get("active")
+    if active is not None and (not isinstance(active, str) or active.casefold() not in seen):
+        raise ValueError
+
+
+def _read_accounts(path: Path, read_only: bool):
+    try:
         try:
-            data = json.loads(account_file.read_text(encoding="utf-8"))
-            if isinstance(data.get("accounts"), list):
-                for item in data["accounts"]:
-                    for k, v in _blank(item.get("email", "")).items():
-                        item.setdefault(k, v)
-                    if read_only:
-                        continue
-                    for k in SECRET_KEYS:
-                        if item.get(k):
-                            item[k] = unprotect(str(item[k]))
-                # 明文迁移：老文件里的明文密钥，读一次就顺手加密落盘
-                if not read_only and any(acc.get(k) and not str(acc[k]).startswith("enc:")
-                                         for acc in data["accounts"] for k in SECRET_KEYS):
-                    save(data, data_dir)
-                return data
-            if read_only:
-                raise ValueError("Invalid account configuration")
-        except Exception:
-            if read_only:
-                raise OSError("Unable to read account configuration") from None
-    return _migrate_from_env(data_dir, persist=not read_only)
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            # A lone backup is evidence of an existing store, not a first run.
+            if path.is_symlink() or path.with_suffix(".json.bak").exists():
+                raise ValueError
+            return None, None, False
+        data = json.loads(raw.decode("utf-8-sig"))
+        _validate(data)
+        plaintext = False
+        for row in data["accounts"]:
+            for key in SECRET_KEYS:
+                value = row.get(key)
+                if not value:
+                    continue
+                if value.startswith("enc:"):
+                    secret = unprotect(value)
+                    if not secret:
+                        raise ValueError
+                    if not read_only:
+                        row[key] = secret
+                else:
+                    plaintext = True
+        return raw, data, plaintext
+    except (OSError, ValueError, RecursionError):
+        raise AccountStoreError(_RECOVERY) from None
+
+
+def load(data_dir: Path = DATA_DIR, *, read_only: bool = False) -> dict:
+    with _lock:
+        _, data, plaintext = _read_accounts(data_dir / ACC_FILE.name, read_only)
+        if data is None:
+            try:
+                return _migrate_from_env(data_dir, persist=not read_only)
+            except AccountStoreError:
+                raise
+            except (OSError, ValueError):
+                raise AccountStoreError(_RECOVERY) from None
+        for row in data["accounts"]:
+            for key, value in _blank(row["email"]).items():
+                row.setdefault(key, value)
+        if plaintext and not read_only and os.name == "nt":
+            save(data, data_dir)
+        return data
 
 
 def _migrate_from_env(data_dir: Path, *, persist: bool) -> dict:
     data = {"active": None, "accounts": []}
     env_file = data_dir / ENV_FILE.name
-    if env_file.exists():
+    try:
+        lines = env_file.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        lines = []
+    if lines:
         found: dict[int, dict] = {}
-        for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in lines:
             t = line.strip()
             if not t or t.startswith("#") or "=" not in t:
                 continue
@@ -178,28 +234,51 @@ def _migrate_from_env(data_dir: Path, *, persist: bool) -> dict:
             data["accounts"].append(item)
         if data["accounts"]:
             data["active"] = data["accounts"][0]["email"]
+    _validate(data)
     if persist:
         save(data, data_dir)
     return data
 
 
+def _atomic_write(path: Path, content: bytes) -> None:
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def save(data: dict, data_dir: Path = DATA_DIR) -> None:
-    """落盘时把密码类字段 DPAPI 加密，内存里仍是明文"""
-    data_dir.mkdir(parents=True, exist_ok=True)
-    account_file = data_dir / ACC_FILE.name
-    out = {"active": data.get("active"), "accounts": []}
-    for acc in data.get("accounts", []):
-        row = dict(acc)
-        for k in SECRET_KEYS:
-            if row.get(k):
-                row[k] = protect(str(row[k]))
-        out["accounts"].append(row)
-    if account_file.exists():
+    """Validate the previous generation before rotating it into the backup."""
+    with _lock:
+        path = data_dir / ACC_FILE.name
+        previous, _, _ = _read_accounts(path, True)
         try:
-            shutil.copy2(account_file, account_file.with_suffix(".json.bak"))
-        except Exception:
-            pass
-    account_file.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+            _validate(data)
+            out = {**data, "accounts": []}
+            for acc in data["accounts"]:
+                row = dict(acc)
+                for key in SECRET_KEYS:
+                    if row.get(key):
+                        value = protect(row[key])
+                        if os.name == "nt" and not value.startswith("enc:"):
+                            raise ValueError
+                        if value.startswith("enc:") and not unprotect(value):
+                            raise ValueError
+                        row[key] = value
+                out["accounts"].append(row)
+            content = json.dumps(out, ensure_ascii=False, indent=2).encode("utf-8")
+            data_dir.mkdir(parents=True, exist_ok=True)
+            if previous is not None:
+                _atomic_write(path.with_suffix(".json.bak"), previous)
+            _atomic_write(path, content)
+        except (OSError, ValueError, TypeError):
+            raise AccountStoreError("无法保存 accounts.json，请检查数据目录权限、磁盘空间及 Windows 用户。") from None
 
 
 def _find(data: dict, email: str) -> dict | None:
@@ -299,14 +378,20 @@ def bulk(action: str, emails: list[str] | None = None) -> dict:
     return {"ok": True, "changed": changed}
 
 
-def switch(email: str) -> bool:
+def switch(email: str, *, sync_env: bool = False) -> bool:
     with _lock:
         data = load()
         item = _find(data, email)
         if not item:
             return False
-        data["active"] = item["email"]
-        save(data)
+        if data.get("active") != item["email"]:
+            data["active"] = item["email"]
+            save(data)
+        if sync_env:
+            try:
+                _write_env_locked(data)
+            except (OSError, ValueError):
+                raise AccountStoreError("账号已选中，但任务配置未同步。请检查磁盘空间和权限后重新切换。") from None
         return True
 
 
@@ -348,17 +433,25 @@ def _slot_lines(slot: int, acc: dict) -> list[str]:
 
 
 def _write_env_text(lines: list[str]) -> None:
-    if ENV_FILE.exists():
-        try:
-            shutil.copy2(ENV_FILE, ENV_BAK)
-        except Exception:
-            pass
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    ENV_FILE.write_bytes("\r\n".join(lines + [""]).encode("utf-8"))
+    content = "\r\n".join(lines + [""]).encode("utf-8")
+    try:
+        previous = ENV_FILE.read_bytes()
+    except FileNotFoundError:
+        previous = None
+    if previous == content:
+        return
+    if previous is not None:
+        _atomic_write(ENV_BAK, previous)
+    _atomic_write(ENV_FILE, content)
 
 
 def write_env() -> dict:
-    data = load()
+    with _lock:
+        return _write_env_locked(load())
+
+
+def _write_env_locked(data: dict) -> dict:
     rows = [a for a in data["accounts"] if a.get("enabled", True)]
     active = (data.get("active") or "").lower()
     rows.sort(key=lambda a: (a["email"].lower() != active, a["email"]))
@@ -410,7 +503,8 @@ def _session_rows() -> dict:
         con = sqlite3.connect(f"file:{SESSION_DB}?mode=ro", uri=True, timeout=2)
         for email, platform, upd in con.execute(
                 "SELECT email, platform, updated_at FROM sessions"):
-            out.setdefault(email, {})[platform] = upd
+            row = out.setdefault(email.casefold(), {})
+            row[platform] = max(row.get(platform, 0), upd or 0)
         con.close()
     except Exception:
         pass
@@ -506,20 +600,71 @@ def account_balances(emails: list[str], history: list[dict] | None = None) -> di
     return recorded
 
 
+def balance_trend(items: list[dict], history: list[dict]) -> list[dict]:
+    """Last observed balance per local day for the selected account, oldest first."""
+    if not items:
+        return []
+    current = next((item for item in items if item.get("active")), items[0])
+    email = current["email"].casefold()
+    mask = mask_of(email).casefold()
+    today = datetime.now().date()
+    start = today - timedelta(days=29)
+    days = {}
+
+    def observe(at, value):
+        if not at or type(value) is not int or not 0 <= value <= 2**53 - 1:
+            return
+        try:
+            day = datetime.fromtimestamp(at).date()
+        except (ValueError, TypeError, OverflowError, OSError):
+            return
+        if start <= day <= today and (day not in days or days[day][0] <= at):
+            days[day] = (at, value)
+
+    # A masked log name can belong to multiple accounts. Never guess in that case.
+    if sum(mask_of(item["email"]).casefold() == mask for item in items) == 1:
+        for path in (ROOT / "app" / "logs").glob("????-??-??.log*"):
+            if path.name[:10] < start.isoformat() or path.suffix not in (".log", ".gz"):
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            sample = _logged_balances(path, info.st_size, info.st_mtime_ns).get(mask)
+            if sample:
+                observe(sample[1], sample[0])
+    for run in history:
+        for row in run.get("accounts", []):
+            if row.get("email", "").casefold() == email:
+                observe(run.get("finishedAt"), row.get("balance"))
+    observe(current.get("balanceAt"), current.get("balance"))
+    return [{"date": day.isoformat(), "balance": days[day][1]} for day in sorted(days)]
+
+
 def summary(history: list[dict] | None = None) -> dict:
-    data = load()
+    # POSIX readers see the complete old or new file across os.replace.
+    # Never wait for a writer's fsync just to display the committed selection.
+    data = None
+    if os.name != "nt":
+        _, data, _ = _read_accounts(ACC_FILE, read_only=True)
+    if data is None:
+        data = load()
     sessions = _session_rows()
     login_failures = run_history.account_login_failures(DATA_DIR)
-    points, balance = _points_by_mask()
+    rejected = balance.rejected_sessions(DATA_DIR)
+    points, current_balance = _points_by_mask()
     balances = account_balances([acc["email"] for acc in data["accounts"]], history)
     now = time.time() * 1000
     items = []
     for acc in data["accounts"]:
-        row = sessions.get(acc["email"], {})
-        upd = row.get("desktop") or row.get("mobile")
+        row = sessions.get(acc["email"].casefold(), {})
+        upd = max(row.get("desktop", 0), row.get("mobile", 0))
         last_login = acc.get("lastLogin")
         last_verified = last_login if type(last_login) is int else 0
-        needs_login = login_failures.get(acc["email"].casefold(), 0) > last_verified
+        key = acc["email"].casefold()
+        added = acc.get("addedAt")
+        needs_login = (login_failures.get(key, 0) > last_verified or
+                       rejected.get(key, 0) > max(last_verified, upd, added if type(added) is int else 0))
         latest = balances.get(acc["email"].casefold(), {})
         hold = account_holds.get(DATA_DIR, acc["email"])
         items.append({
@@ -552,7 +697,7 @@ def summary(history: list[dict] | None = None) -> dict:
         })
     items.sort(key=lambda x: (not x["active"], not x["enabled"], x["email"]))
     return {"active": data.get("active"), "items": items,
-            "totalPoints": sum(i["points"] for i in items), "balance": balance}
+            "totalPoints": sum(i["points"] for i in items), "balance": current_balance}
 
 
 # ---------------------------------------------------------------- 登录任务
@@ -584,47 +729,58 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
     with _lock:
         if account_holds.get(DATA_DIR, email):
             return {"ok": False, "msg": "账号已暂停，请到微软官网确认后手动恢复"}
-        if existing_only:
-            account = _find(load(), email)
-            if account is None:
-                return {"ok": False, "msg": "此账号已移除"}
+        account = _find(load(), email)
+        if existing_only and account is None:
+            return {"ok": False, "msg": "此账号已移除"}
+        if account:
             email = account["email"]
         for job in _jobs.values():
             if job.get("state") == "running":
                 return {"ok": False, "msg": "已有登录窗口在跑，先完成或关掉它"}
-        job_id = str(int(time.time() * 1000))
+        while len(_jobs) >= 32:
+            _jobs.pop(next(iter(_jobs)))
+        job_id = str(time.time_ns())
         _jobs[job_id] = {"state": "running", "email": email,
                          "since": time.time(), "cookies": 0, "msg": "等待登录"}
-    if not existing_only:
-        add(email)
+    if not account:
+        try:
+            add(email)
+        except (OSError, ValueError):
+            _jobs.pop(job_id, None)
+            return {"ok": False, "msg": "无法保存账号，请检查数据目录权限"}
 
     def worker() -> None:
-        env = dict(os.environ)
-        env["REWARDS_APP_ROOT"] = str(ROOT)
-        env["REWARDS_DATA_DIR"] = str(DATA_DIR)
-        env["PLAYWRIGHT_BROWSERS_PATH"] = str(BROWSER_ROOT)
-        env["REWARDS_LOGIN_BROWSER"] = run_history.engine_browser_channel(DATA_DIR)
         try:
+            env = balance.browser_env(DATA_DIR, BROWSER_ROOT)
+            env["REWARDS_APP_ROOT"] = str(ROOT)
+            env["REWARDS_DATA_DIR"] = str(DATA_DIR)
+            env["REWARDS_LOGIN_BROWSER"] = run_history.engine_browser_channel(DATA_DIR)
             with TemporaryDirectory(prefix="login-profile.", dir=DATA_DIR, ignore_cleanup_errors=True) as profile:
                 capture_login(env, profile)
+        except subprocess.TimeoutExpired:
+            _jobs[job_id].update(state="failed", msg="登录等待超时，请关闭残留登录窗口后重试")
         except OSError:
             _jobs[job_id].update(state="failed", msg="无法准备登录窗口")
-
+        finally:
+            if _jobs[job_id]["state"] == "running":
+                _jobs[job_id].update(state="failed", msg="登录窗口意外结束，请重新登录")
 
     def capture_login(env: dict, profile: str) -> None:
-        try:
-            proc = subprocess.Popen(
+        # Browser children may inherit a pipe. A bounded wait on the login process
+        # must not depend on every child closing its copy of stdout.
+        with TemporaryFile(mode="w+b") as output:
+            subprocess.run(
                 [str(NODE), str(LOGIN_JS), "--email", email, "--profile", profile],
                 cwd=str(ROOT), env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
+                timeout=LOGIN_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except OSError:
-            _jobs[job_id].update(state="failed", msg="无法打开登录窗口")
-            return
-        assert proc.stdout is not None
+            output.seek(max(0, output.tell() - 16384))
+            lines = output.read().decode("utf-8", errors="replace").splitlines()
         saved_cookies = None
-        for line in proc.stdout:
+        cached = False
+        defer_sync = False
+        for line in lines:
             line = line.strip()
             if not line.startswith("{"):
                 continue
@@ -632,29 +788,44 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
                 payload = json.loads(line)
             except Exception:
                 continue
-            if payload.get("stage") == "saved":
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("ok") is True and payload.get("stage") == "saved":
                 try:
                     mark_login(email)
                 except OSError:
                     _jobs[job_id].update(state="failed", msg="已保存会话，但无法更新账号登录状态")
                     continue
                 saved_cookies = payload.get("cookies", 0)
+                defer_sync = payload.get("balanceReason") in (
+                    "rate_limited", "forbidden", "proxy_auth", "proxy_connection", "certificate", "tls", "verification")
                 points = payload.get("points")
                 if type(points) is int and 0 <= points <= 2**53 - 1:
                     try:
                         balance.save(DATA_DIR, email, points, time.time(), "online")
+                        cached = True
                     except (OSError, sqlite3.Error):
                         pass  # A cache write failure does not invalidate a confirmed login.
             elif payload.get("ok") is False:
-                _jobs[job_id].update(state="failed", msg=payload.get("error", "失败"))
-        proc.wait()
+                reason = payload.get("reason")
+                msg = balance.MESSAGES.get(reason) if isinstance(reason, str) else None
+                if reason == "timeout":
+                    msg = "登录连接超时，请检查网络或 TUN 分流后重试"
+                elif reason == "unconfirmed":
+                    msg = "暂时无法确认 Rewards 登录状态，请检查网页是否加载完成及是否需要验证"
+                _jobs[job_id].update(state="failed", msg=msg or payload.get("error") or "登录失败")
         if saved_cookies is not None:
-            _jobs[job_id].update(state="saved", cookies=saved_cookies, msg="登录成功")
+            _jobs[job_id].update(state="saved", cookies=saved_cookies, balanceSaved=cached,
+                                 deferSync=defer_sync, msg="登录成功" if cached else "登录成功，余额待确认")
         elif _jobs[job_id]["state"] == "running":
             _jobs[job_id].update(state="failed", msg="窗口已关闭或超时")
 
-    threading.Thread(target=worker, daemon=True).start()
-    return {"ok": True, "job": job_id}
+    try:
+        threading.Thread(target=worker, daemon=True).start()
+    except RuntimeError:
+        _jobs.pop(job_id, None)
+        return {"ok": False, "msg": "无法启动登录，请稍后重试"}
+    return {"ok": True, "job": job_id, "timeout": LOGIN_TIMEOUT}
 
 
 def job_status(job_id: str) -> dict:

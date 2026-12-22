@@ -1,0 +1,1235 @@
+html:root,html.dark{
+  --text:light-dark(#13253d,#f2f6ff);--muted:light-dark(#30425b,#c4d0e1);--dim:var(--muted);
+  --line:light-dark(#1f415a26,#d3e2ff2d);--line2:light-dark(#273f522d,#ffffff26);
+  --soft:light-dark(#3046680a,#ffffff0a);--neutral:light-dark(#163d620f,#e4eeff12);
+  --accent:light-dark(#0058af,#9ad5ff);--accent2:light-dark(#004ea8,#b1deff);
+  --blue:light-dark(#006af4,#62c6ff);--green:light-dark(#007b52,#5ce6af);
+  --red:light-dark(#bd312b,#ff948e);--amber:light-dark(#944800,#ffcb85);
+  --edge:light-dark(#34609530,#eff5ff30);
+  --bar:80px;--r:24px;
+  --glint:light-dark(#ffffff99,#ffffff40);
+  --surface:linear-gradient(126deg,light-dark(#ffffff45,#ffffff22),light-dark(#ffffff15,#ffffff0b) 75%,light-dark(#ffffff30,#ffffff12));
+  --faint:light-dark(#ffffff5e,#ffffff11);
+  --softshadow:inset 0 1px 1px var(--glint),0 3px 9px -5px #14254016,0 0 0 1px var(--edge);
+}
+.content{padding:var(--bar) 34px 34px;scrollbar-gutter:auto}
+#app header{padding-inline:34px 22px}
+.brand{gap:11px;font-size:19px;letter-spacing:-.47px}
+.logo{width:34px;height:34px}
+.winbar .wb{color:var(--muted)}
+#app :is(nav,.utility-btn,.account-picker,.task-action):before{
+  background:linear-gradient(157deg,light-dark(#ffffff45,#ffffff12),transparent 64%),light-dark(#f1f7ff31,#daeaff09);
+  box-shadow:var(--softshadow);backdrop-filter:blur(22px) saturate(125%)}
+#app :is(nav,.utility-btn,.account-picker,.task-action):after{padding:.8px;background:linear-gradient(140deg,var(--glint),transparent 44%,#fff3)}
+#app #btnStop:before{background:linear-gradient(160deg,var(--faint),light-dark(#ffd8dc88,#ff798527))}
+#app #btnStop,#app #btnStop svg{color:var(--red)}
+#app .navitem{font-weight:530;padding-inline:17px}
+.heading{padding:13px 3px 20px;min-height:100px}
+h1#pageTitle{font-size:32px;letter-spacing:-1.1px;font-weight:660}
+.overview-meta{margin-top:4px}
+#app section[data-page=home] .card:not(.hero),#app .metric{
+ border:none;background:var(--surface);box-shadow:var(--softshadow);border-radius:var(--r);backdrop-filter:blur(17px) saturate(114%)}
+#app .hero{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;background:none;border:0;box-shadow:none;margin-bottom:18px}
+#app .metric{padding:20px 24px;grid-template-columns:22px minmax(0,1fr) auto;grid-template-rows:24px minmax(55px,auto) minmax(20px,auto);gap:3px 9px}
+#app .metric .stat-icon{grid-row:1;grid-column:1;background:none;width:22px;height:22px}
+#app .metric .stat-icon svg{stroke-width:1.95}
+#app .metric .k{grid-area:1/2/2/3;color:var(--muted);font-size:15px;font-weight:600}
+#app .metric .v{grid-area:2/1/3/4;font-size:clamp(26px,2.8vw,39px);letter-spacing:-1px;font-weight:595;line-height:1.2;font-variant-numeric:tabular-nums}
+#app .metric .sub{grid-area:3/1/4/4;font-size:13px;color:var(--muted)}
+#syncBalance{grid-area:1/3;width:31px;height:31px;box-shadow:none;background:var(--neutral)}
+#app .metric:before{display:none}
+#app .dashboard,#app .dashboard-column{gap:18px}
+#app .dashboard{grid-template-columns:minmax(0,1.9fr) minmax(354px,1fr)}
+#app .dashboard .card,#app .recent-list{padding:22px 25px}
+#app .home-health,#app .home-schedule{min-height:158px}
+#app .trend-card{min-height:350px}
+#trendRange{background:var(--neutral);box-shadow:0 0 0 1px var(--line);padding:3px}
+#trendRange button{font-size:13px;padding:5px 14px}
+#spark text{font-size:12.8px}
+#spark #area stop:first-child{stop-opacity:.16}
+#spark circle[data-index]{fill:light-dark(#e9f8ff,#233354)}
+#spark .trend-halo{opacity:.18}
+#homeHealthDetail b{font-size:28px;font-weight:560}
+#app .run-status{font-weight:540;padding:3px 10px}
+#app .recent-list{margin-top:18px}
+#app .recent-line{padding:12px 10px;font-size:14px;color:var(--text)}
+#app .recent-line:first-child{border-radius:0;border-bottom:1px solid var(--line);background:none;padding-block:8px;font-size:13px;color:var(--muted)}
+#app .recent-line span:nth-child(5){font-weight:600}
+#app .mini{position:absolute;right:18px;top:48px;width:min(34%,105px);height:46px;overflow:visible}
+#app #homeScheduleNext{letter-spacing:-.35px}
+#app #homeScheduleNextLabel{margin-right:4px}
+#app .card h2{font-size:19px}
+#app .section-head{gap:15px}
+#app:not([data-finish=liquid]) .td-btn::before,#app:not([data-finish=liquid]) .td-btn::after{content:none!important}
+#app .td-btn,#app #syncBalance.td-btn,#app .home-schedule-actions .td-btn{
+  background:var(--td-button);border:1px solid;border-color:var(--td-button-edge);
+  box-shadow:var(--td-button-shadow);color:var(--text);
+  backdrop-filter:var(--td-filter);font-weight:600;min-height:0
+}
+#app .td-btn{height:44px;font-size:15px}
+#app .td-btn.td-icon{width:44px;height:44px}
+#app .td-btn.td-icon svg{width:19px;height:19px}
+#app .account-picker.td-btn{padding:0;display:flex;gap:0;width:188px}
+#app #accPick{font-size:14px;color:var(--text)}
+#app #avatar{left:9px;width:26px;height:26px;background:linear-gradient(140deg,#87b5e5,#315f93)}
+#app #btnRunIcon{color:light-dark(#0067fa,#77c2ff);width:18px;height:18px}
+#app #btnRun{padding:0 21px;font-size:16px}
+#app #syncBalance.td-btn{width:32px;height:32px;color:var(--accent)}
+#app #syncBalance.td-btn svg{width:15px;height:15px}
+#app .home-schedule-actions .td-btn{height:32px;font-size:12.5px;font-weight:500;padding-inline:13px}
+#app nav>.slider,#app #trendRange .slider{background:var(--td-button);box-shadow:var(--td-button-shadow)}
+
+#app .home-schedule-main{row-gap:2px}
+#app .home-schedule-next{margin-top:2px}
+#app #homeHealthDetail{font-size:13px}
+#app .recent-line{padding-block:10px}
+#app .recent-list{padding-bottom:21px}
+#app .utility-btn{overflow:visible}
+#app .notice-count{top:-2px;right:-2px}
+#app nav{padding:5px;background:light-dark(#eff7ff1f,#08162824)}
+#app .slider{border:1px solid;border-color:var(--td-button-edge)}
+#app #syncLabel,#app .overview-meta{color:var(--muted)}
+#app :is(#homeEditSchedule,#recentRunButton,#homeHealthOpen){font-size:13.5px}
+#app .metric:nth-child(3) .stat-icon{color:light-dark(#6940c9,#c0a6ff)}
+#app .metric:nth-child(4) .stat-icon{color:light-dark(#007686,#5fe9ec)}
+#app .home-schedule-actions{gap:10px}
+#app .toptools{gap:11px}
+#app #accPick{width:100%;padding:0 30px 0 46px;letter-spacing:0}
+#app #avatar{left:10px}
+#app .account-picker.td-btn{width:176px}
+
+#app .td-btn{letter-spacing:0}
+#app #btnRun{padding-inline:22px}
+#app #homeScheduleNext{font-size:22px}
+#app #sBalance{letter-spacing:-.85px}
+#app .metric .sub{font-weight:400}
+#app .notification-badge{font-weight:600}
+#app .home-health strong,#app .home-schedule strong{font-size:19px}
+#app .recent-line{font-weight:450}
+#app .recent-line:first-child{font-weight:500}
+#app #sSession small{font-weight:500}
+#app .utility-btn svg{stroke-width:1.8}
+#app .account-picker .chevron{right:17px}
+#app .task-action svg{opacity:1}
+#app .recent-line .run-status{font-weight:580}
+
+#app .recent-line:first-child span:nth-child(5){font-weight:500}
+#app .overview-meta{font-weight:450}
+#app .home-schedule-actions .td-btn{font-weight:525}
+#app .brand{font-weight:620}
+#app .metric .v{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+#app #sSession small{letter-spacing:0}
+#app .home-health i{margin-bottom:1px}
+:where([data-glass-host]){position:relative;isolation:isolate}
+#app [data-glass-host]{overflow:visible;isolation:isolate;filter:none; color:var(--td-text)}
+#app [data-glass-host]::before{content:none}
+#app .td-btn.td-icon{color:var(--td-text)}
+#app .td-btn[aria-busy=true]{cursor:progress}
+#app .td-btn#btnRun svg{color:light-dark(#007aff,#66beff)}
+
+.lg-opt{isolation:isolate}
+
+.lg-hl{
+  position:absolute;top:0;left:0;z-index:0;pointer-events:none;
+  transform-origin:center;box-sizing:border-box;
+}
+#app nav.has-glass-lens>.slider{display:none}
+#app :is(nav,.section-rail) .lg-opt{position:relative;isolation:isolate;border-radius:99px}
+#app nav .lg-opt{gap:8px}
+#app nav .lg-opt svg{width:18px;height:18px}
+#app :is(nav,.section-rail) .lg-opt svg{stroke-width:1.8}
+
+.section-rail,.configView .section-rail[hidden]{display:none}
+.content.configView{display:grid;grid-template-columns:clamp(192px,18vw,242px) minmax(0,1fr);grid-template-rows:auto auto;column-gap:28px;align-content:start;align-items:start}
+.configView .heading{grid-column:1/-1;margin:0;width:100%;min-height:90px}
+.configView .page-actions,.configView .overview-meta{display:none}
+.configView .section-rail{display:grid;position:relative;isolation:isolate;gap:3px;grid-column:1;padding:8px;background:var(--surface);box-shadow:var(--softshadow);border-radius:26px}
+#app .section-rail button{height:49px;justify-content:start;font-size:15px;gap:12px;font-weight:540;border-radius:99px}
+.section-rail small{display:none}
+.section-rail:not(.has-glass-lens) button.on{background:light-dark(#f6faff,#335376);color:var(--accent)}
+#app .section-rail button svg{width:21px;height:21px}
+.configView section.on{grid-column:2;grid-row:2;width:100%;margin:0}
+#app .configView .card,#app .configView .mode-choice{background:var(--surface);border:none;box-shadow:var(--softshadow);padding:22px 26px;border-radius:22px}
+.configView .general-layout{display:grid;gap:18px;grid-template-columns:1fr}
+.configView .general-layout .card{margin:0}
+#app .configView .pref-line{padding-block:13px}
+.configView select,.configView .ghost{background:var(--faint);border-radius:18px}
+#app .configView .mode-choice.on{outline:2px solid var(--accent)}
+@media(max-width:960px){.content.configView{display:block} .configView .section-rail{grid-template-columns:repeat(4,1fr);margin-bottom:16px}#app .section-rail button{font-size:14px;justify-content:center;padding:0}#app .section-rail button svg{display:none}}
+.configView .general-layout{max-width:none;width:100%;margin:0}
+
+#app[data-finish=liquid] #trendRange.has-glass-lens .slider{display:none}
+#app[data-finish=liquid] #trendRange button{position:relative;isolation:isolate;border-radius:99px}
+#app nav{height:52px;padding:6px 7px;gap:3px}
+#app nav .navitem{height:40px;font-size:14.5px;gap:8px;padding-inline:18px}
+#app[data-finish=minimal]{
+  background:var(--td-bg);backdrop-filter:none;
+  --surface:var(--td-surface);--line:var(--td-line);--muted:var(--td-muted);--text:var(--td-text);--softshadow:0 0 0 1px var(--td-line);--r:14px;
+  --accent:light-dark(#1957bc,#92baff);--blue:light-dark(#2469dc,#76aaff);
+  --green:light-dark(#0b8258,#61d7a3);
+  --neutral:var(--td-tray);--faint:var(--td-tray);
+
+}
+#app[data-finish=minimal] :is(.card,.metric,nav,.td-btn,#trendRange,.slider){backdrop-filter:none!important}
+#app[data-finish=minimal] nav:before,#app[data-finish=minimal] nav:after{content:none}
+#app[data-finish=minimal] nav{background:transparent;padding-block:6px}
+#app[data-finish=minimal] :is(nav .navitem,.td-btn,#trendRange, #trendRange .slider){border-radius:9px}
+#app[data-finish=minimal] nav>.slider{border-radius:9px;background:light-dark(#e3edff,#243955);box-shadow:none;border:none}
+#app[data-finish=minimal] :is(nav>.on,#trendRange [aria-pressed=true]){color:var(--accent)}
+#app[data-finish=minimal] #trendRange .slider{background:light-dark(#e3edff,#243955);box-shadow:none;border:0;border-radius:7px}
+#app[data-finish=minimal] #btnRun{color:white;background:#2163d3;border-color:transparent;box-shadow:none}
+#app[data-finish=minimal] #btnRun svg{color:white}
+#app[data-finish=minimal] #avatar{background:#667d9e}
+#app[data-finish=minimal] .run-status{border-radius:6px}
+#app[data-finish=minimal] .logo{filter:none}
+.dark #app[data-finish=minimal] .logo{filter:invert(1)}
+#app[data-finish=minimal] .metric .v{font-weight:600}
+
+#app .configView .heading{min-height:82px;padding:10px 3px 15px}
+#app .configView .general-layout{gap:16px}
+#app .configView .general-layout .card{padding:20px 25px}
+#app .general-layout .pref-line{padding:0}
+#app #windowPreferences{border-top:1px solid var(--line);padding-top:12px}
+#app #windowPreferences select{min-width:192px;font-size:14px;height:36px}
+#app #appearance{position:relative;isolation:isolate;background:var(--neutral);box-shadow:0 0 0 1px var(--line);padding:4px}
+#app #appearance button{position:relative;isolation:isolate;height:33px;gap:8px;line-height:1;font-weight:520;font-size:14px}
+#app #appearance button[aria-pressed=true]{color:var(--accent);font-weight:640}
+#app[data-finish=liquid] #appearance.has-glass-lens button[aria-pressed=true]{background:transparent;box-shadow:none}
+#app .swatches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:19px;margin:16px 0 12px}
+#app .swatch{background:var(--faint);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:block;padding:0;color:var(--text);text-align:left}
+#app .swatch[data-style=liquid] img{filter:saturate(.2)}
+#app .swatch img{display:block;width:100%;height:auto;aspect-ratio:720/268;object-fit:contain}
+#app .swatch span{height:36px;display:flex;align-items:center;justify-content:space-between;font-weight:570;font-size:14px;padding:0 13px}
+@media(min-width:620px){
+  #app .swatch{display:flex;align-items:center;padding:8px}
+  #app .swatch img{width:46%;max-width:184px;border-radius:9px;box-shadow:0 0 0 1px var(--line)}
+  #app .swatch span{flex:1;gap:6px}
+}
+#app .swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--blue);border-color:transparent;color:var(--accent)}
+#app .swatch span::after{content:'';border:1.3px solid var(--muted);border-radius:50%;width:16px;height:16px;opacity:.53}
+#app .swatch[aria-pressed=true] span::after{background:var(--blue) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18'%3E%3Cpath d='m5 9 2.5 2.5L13 6' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E") center no-repeat;border-color:transparent;opacity:1}
+#app .general-layout #noticePreferences{margin-top:8px}
+#app .general-layout #noticePreferences .chk{min-height:40px}
+#app .general-layout :is(#backupStatus,#preferenceFeedback):empty{display:none}
+#app .general-layout .card-actions{margin-top:12px}
+#app .configView .general-layout .td-btn{font-size:14px;height:36px;padding-inline:18px}
+#app:not([data-finish=minimal]) #windowPreferences select{background-color:var(--faint);border-color:var(--line)}
+#app[data-finish=minimal] .general-layout .card,#app[data-finish=minimal] .section-rail{border-radius:14px}
+#app[data-finish=minimal] :is(.swatch,#appearance,#appearance button,.section-rail button,#windowPreferences select){border-radius:9px}
+#app[data-finish=minimal] :is(#appearance button[aria-pressed=true],.section-rail button.on){box-shadow:none;background:light-dark(#e3edff,#243955);color:var(--accent)}
+#app[data-finish=minimal] #windowPreferences select{background-color:var(--td-tray);border:1px solid var(--line)}
+#app[data-finish=minimal] .general-layout input[role=switch]:checked{background:#2263d3}
+#app[data-finish=minimal] .general-layout input[role=switch]{box-shadow:none}
+#app[data-finish=minimal] .general-layout input[role=switch]:before{box-shadow:none}
+
+body{box-shadow:none;letter-spacing:0;overflow:hidden}
+html.native-glass,html.native-glass body{background:transparent}
+#app{position:relative;color:var(--text);--card:var(--surface);--sh:var(--softshadow)}
+#app .metric{align-content:start}
+#app .metric .sub{align-self:start}
+#app .metric:has(.mini) .v{padding-right:34%}
+#app #sSession.am+.sub{color:var(--amber)}
+#app .mini{pointer-events:none}
+#app .td-btn[hidden]:not(#btnRun){display:none}
+#app .task-slot[data-auto] #btnRun[hidden]{display:inline-flex;visibility:hidden}
+@media(prefers-reduced-motion:no-preference){#app .td-btn:is(:active,.pressing):not(:disabled){transform:scale(.965)}}
+#app .configView .section-rail .on{color:var(--accent);font-weight:650}
+#app .configView section{min-width:0}
+#app .configView .pref-line[hidden]{display:none}
+#app .configView .mode-choice.on{outline-offset:-2px}
+#app #appearance{gap:3px}
+#app[data-finish=minimal] :is(.configView .card,.configView .mode-choice,.acc){border-radius:14px}
+#app[data-finish=minimal] :is(.primary,.ghost,.acts button,.task-action){
+  background:var(--td-tray);border:1px solid var(--line);border-radius:9px;box-shadow:none
+}
+#app[data-finish=minimal] :is(.primary,#btnRun){background:#2163d3;color:white}
+#app[data-finish=minimal] .task-action:before,#app[data-finish=minimal] .task-action:after{content:none}
+#app[data-finish=minimal] .task-action#btnRun svg{color:white}
+#app[data-finish=minimal] header.scrolled:before{background:var(--td-bg);backdrop-filter:none}
+html[data-finish=minimal] :is(.dlg,.run-dialog,#closeChoice){background:var(--panel);backdrop-filter:none;border-radius:16px}
+/* Let the desktop supply the texture. Keep reading surfaces lighter than the window. */
+@property --night{syntax:"<percentage>";inherits:true;initial-value:0%}
+:is(#app,.dlg,.run-dialog){--night:0%}
+html.dark :is(#app,.dlg,.run-dialog){--night:100%}
+html[data-finish=liquid] :is(#app,.dlg,.run-dialog){
+  /* Change contrast with the surface, including when reversing mid-flight. */
+  --ink:clamp(0%,calc((var(--night) - 46%) * 6),100%);
+  --td-text:color-mix(in srgb,#141418,#f4f4f6 var(--ink));
+  --text:color-mix(in srgb,#13253d,#f2f6ff var(--ink));
+  --muted:color-mix(in srgb,#30425b,#c8d7ea var(--ink));
+  --dim:var(--muted);
+  --line:light-dark(#1f415a26,#d3e2ff2d);
+  --line2:light-dark(#273f522d,#ffffff26);
+  --blue:color-mix(in srgb,#006af4,#62c6ff var(--ink));
+  --accent:color-mix(in srgb,#0055ab,#a6d9ff var(--ink));
+  --green:color-mix(in srgb,#00754d,#5ce6af var(--ink));
+  --r:23px;
+  /* The reading plane diffuses light, with no continuous coloured outline. */
+  --surface:linear-gradient(158deg,color-mix(in srgb,#ffffff50,#ffffff19 var(--night)),color-mix(in srgb,#ffffff1f,#ffffff0a var(--night)) 56%,color-mix(in srgb,#ffffff36,#ffffff10 var(--night))),
+    color-mix(in srgb,#ffffff32,#15151650 var(--night));
+  --softshadow:inset 0 1px 0 light-dark(#ffffffaa,#ffffff26),inset 0 0 0 1px light-dark(#ffffff33,#ffffff0c),
+    0 0 0 .65px light-dark(#11111810,#ffffff09),0 1px 2px #12141a0c,0 6px 18px -10px light-dark(#11172429,#0003);
+  /* Neutral absorption in the centre. Reflections belong to the curved edge. */
+  --pane:light-dark(rgb(35 42 52/.034),rgb(255 255 255/.065));
+  --specular:light-dark(#ffffffdf,#ffffff8c);
+  --rim-shadow:inset 0 1px 1px light-dark(#ffffff65,#ffffff24),
+    inset 0 -1px 1.5px light-dark(#ffffff75,#ffffff20),
+    inset 0 4px 6px -5px #11141c45,inset 0 -5px 7px -6px #11141c52,
+    0 0 0 .55px light-dark(#161c2724,#10111450),
+    0 1px 2px light-dark(#1518201c,#0003),0 5px 10px -5px light-dark(#0c121c45,#0005);
+  --selection:light-dark(rgb(31 40 53/.083),rgb(255 255 255/.08));
+  --selection-shadow:inset 0 1px 1px light-dark(#fff9,#fff4),
+    inset 0 -1px 1px light-dark(#fff8,#fff2),inset 0 3px 5px -4px #171a2252,
+    inset 0 -4px 5px -5px #16182266,0 0 0 .6px light-dark(#17182122,#fff2),
+    0 2px 4px -2px light-dark(#1317224a,#0006);
+}
+#app[data-finish=liquid]{
+  background:var(--bg);
+}
+@media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  /* DWM provides the desktop color. Keep the fallback and acrylic veil neutral. */
+  #app[data-finish=liquid]{
+    background:radial-gradient(ellipse 90% 95% at 27% 0%,color-mix(in srgb,#fafafa,#343436 var(--night)),transparent),
+      linear-gradient(145deg,color-mix(in srgb,#e6e6e7,#252526 var(--night)),color-mix(in srgb,#d3d3d5,#131314 var(--night)));
+  }
+  html.native-glass #app[data-finish=liquid]{
+    /* Keep DWM visible through the wide spaces between the cards. */
+    background:linear-gradient(128deg,color-mix(in srgb,#f1f1f167,#09090a60 var(--night)),color-mix(in srgb,#dfdfdf47,#09090a4d var(--night)) 63%,color-mix(in srgb,#eeeeee53,#09090a62 var(--night)));
+    box-shadow:inset 0 1px 0 light-dark(#ffffff91,#ffffff25);
+  }
+  html.native-glass #app[data-finish=liquid] :is(.brand,.heading){
+    text-shadow:0 1px 3px light-dark(#ffffff54,#0004);
+  }
+  #app[data-finish=liquid] .hero .metric{
+    --surface:linear-gradient(146deg,color-mix(in srgb,#ffffff87,#ffffff20 var(--night)),color-mix(in srgb,#ffffff46,#ffffff09 var(--night)) 68%,color-mix(in srgb,#ffffff61,#ffffff16 var(--night))),
+      color-mix(in srgb,#ffffff14,#16161847 var(--night));
+  }
+  #app[data-finish=liquid] .dashboard .card,#app[data-finish=liquid] .recent-list{
+    --surface:linear-gradient(135deg,color-mix(in srgb,#ffffff88,#ffffff16 var(--night)),color-mix(in srgb,#ffffff57,#ffffff09 var(--night))),
+      color-mix(in srgb,#ffffff14,#12121557 var(--night));
+  }
+  #app[data-finish=liquid] .configView{
+    --surface:linear-gradient(126deg,color-mix(in srgb,#ffffff79,#ffffff1a var(--night)),color-mix(in srgb,#ffffff3b,#ffffff0a var(--night)) 75%,color-mix(in srgb,#ffffff4a,#ffffff12 var(--night))),color-mix(in srgb,#ffffff10,#13131538 var(--night));
+  }
+  #app[data-finish=liquid] .configView .section-rail{
+    background:var(--surface);box-shadow:var(--softshadow);backdrop-filter:none;
+  }
+  #app[data-finish=liquid] .section-rail button{border-radius:17px}
+  #app[data-finish=liquid] .configView .section-rail::after{content:none}
+  #app[data-finish=liquid] :is(.card h2,.metric .k,#btnRun){font-weight:650}
+  #app[data-finish=liquid] .metric .mini circle:last-child{stroke:light-dark(#008899,#62e3eb)}
+  #app[data-finish=liquid] .winbar .wb{opacity:.86}
+}
+@property --ray-x{syntax:"<length>";inherits:true;initial-value:0px}
+@property --ray-y{syntax:"<length>";inherits:true;initial-value:0px}
+@media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  /* Fade the scrolling document before it reaches the controls. Keep
+     a sliver at the bottom for the refracted color, never overlapping text. */
+  #app[data-finish=liquid] header.scrolled + .content{
+    mask-image:linear-gradient(transparent calc(var(--bar) - 35px),#0002 calc(var(--bar) - 18px),black var(--bar));
+  }
+  /* The edge filter can only sample the WebView, never the Windows desktop.
+     Isolate it from the label, focus ring and dropdown hit target. */
+  #app[data-finish=liquid] :is(header nav,.utility-btn,.task-action,.account-picker,#syncBalance,#homeScheduleActions button){
+    isolation:isolate;backdrop-filter:none;
+  }
+  #app[data-finish=liquid] :is(header nav,.utility-btn,.task-action,.account-picker,#syncBalance,#homeScheduleActions button,.acc .acts button)::before{
+    content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:inherit;
+    box-shadow:none;background:none;
+    backdrop-filter:var(--refraction,blur(6px)) saturate(120%);
+    /* Fade the displaced strip before the flat centre of the lens. */
+    mask:linear-gradient(black,transparent 6px,transparent calc(100% - 6px),black),
+      linear-gradient(90deg,black,transparent 8px,transparent calc(100% - 8px),black);
+  }
+}
+#app[data-finish=liquid] :is(.metric,.configView .card,section[data-page=home] .card:not(.hero)){
+  backdrop-filter:none;
+}
+#app[data-finish=liquid] :is(.metric,.acc,.card:not(.hero),.configView .mode-choice){
+  border-radius:var(--r);
+}
+#app[data-finish=liquid] :is(.section-rail,nav,.td-btn,#btnStop),
+html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+  .acc .acts button):not(.td-btn){
+  background:var(--rim-map,none) center/100% 100% no-repeat,
+    radial-gradient(ellipse 40% 13% at 73% 101%,light-dark(#fff9,#fff3),transparent),
+    radial-gradient(ellipse 42% 13% at 23% 0%,light-dark(#fffa,#fff4),transparent),
+    radial-gradient(ellipse 72% 94% at var(--flash,50%) var(--touch-y,50%),
+      rgb(255 255 255 / calc(.14 * var(--press,0))),transparent 76%),
+    radial-gradient(ellipse 56px 23px at var(--ray-x) var(--ray-y),
+      rgb(255 255 255 / calc(.28 * var(--beam,0))),transparent),
+    radial-gradient(ellipse 45px 17px at calc(100% - var(--ray-x)) calc(100% - var(--ray-y)),
+      rgb(255 255 255 / calc(.19 * var(--beam,0))),transparent),var(--pane);
+  border:0;
+  box-shadow:var(--rim-shadow);
+  backdrop-filter:blur(16px) saturate(128%);
+  color:var(--text);
+}
+#app[data-finish=liquid] :is(nav,.utility-btn,.task-action,.account-picker){isolation:isolate}
+#app[data-finish=liquid] :is(.td-btn,#btnStop):active:not(:disabled){
+  box-shadow:inset 0 1.5px 3px #00152d21,inset 0 0 0 1px var(--specular),0 2px 5px #0a163319;
+}
+#app[data-finish=liquid] :is(.section-rail,#exportSettings,#importSettings)::before{content:none}
+#app[data-finish=liquid] :is(nav,.section-rail,.td-btn,#btnStop)::after,
+html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+  .acc .acts button):not(.td-btn)::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;padding:1px;
+  background:radial-gradient(circle 48px at var(--ray-x,50%) var(--ray-y,0%),rgb(255 255 255/var(--beam,0)),transparent),
+    radial-gradient(circle 34px at calc(100% - var(--ray-x,50%)) calc(100% - var(--ray-y,0%)),rgb(255 255 255/calc(.76 * var(--beam,0))),transparent),
+    radial-gradient(ellipse 40% 65% at 10% -12%,var(--specular),transparent),
+    radial-gradient(ellipse 36% 64% at 90% 113%,var(--specular),transparent);
+  mask:linear-gradient(black 0 0) content-box,linear-gradient(black 0 0);
+  mask-composite:exclude;
+}
+#app[data-finish=liquid] :is(.td-btn,#btnStop){position:relative;border-radius:99px}
+#app[data-finish=liquid] #btnStop{color:var(--red)}
+/* Share the picker surface. Only the action glyph carries color at rest. */
+#app[data-finish=liquid] :is(#btnRun,#btnStop){
+  font-size:15px;font-weight:610;gap:7px;
+}
+#app[data-finish=liquid] #btnRun{
+  padding-inline:19px;
+  color:var(--text);
+}
+#app[data-finish=liquid] #btnRun svg{color:light-dark(#0068da,#8ad2ff)}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  #app[data-finish=liquid] #btnRun:enabled:hover{
+    background-color:color-mix(in srgb,var(--pane),light-dark(#007aff,#63baff) 9%);
+  }
+}
+#app[data-finish=liquid] .utility-btn.td-btn{width:42px;height:42px}
+#app[data-finish=liquid] .utility-btn.td-btn svg{stroke-width:1.85}
+#app[data-finish=liquid] :is(#trendRange,#appearance,#segMode,#segProfile,#segPace){
+  background:light-dark(#26354910,#06091129);
+  box-shadow:inset 0 .6px 1px light-dark(#17294116,#070a1329),0 1px .5px light-dark(#fff6,#fff1);
+}
+/* Use the same material for the moving highlight and static fallback.
+   Never inherit the outer capsule's texture or composite a second white fill. */
+#app[data-finish=liquid] :is(nav,.section-rail,#appearance,#trendRange,#segMode,#segProfile,#segPace) :is(.lg-hl,.slider),
+#app[data-finish=liquid] :is(#appearance,.section-rail,#segMode,#segProfile,#segPace):not(.has-glass-lens) :is(button.on,button[aria-pressed=true]){
+  background:
+    radial-gradient(ellipse 55% 18% at 27% 1%,light-dark(#fff9,#fff4),transparent),
+    radial-gradient(ellipse 50% 17% at 71% 100%,light-dark(#fffb,#fff3),transparent),
+    var(--selection);
+  border:none;box-shadow:var(--selection-shadow);
+}
+#app[data-finish=liquid] :is(.lg-hl,.slider)::after{
+  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;padding:1.2px;
+  background:radial-gradient(ellipse 36px 24px at var(--glint-x,50%) var(--glint-y,0%),
+      rgb(255 255 255/var(--glint-strength,0)),transparent),
+    linear-gradient(137deg,light-dark(#fffe,#fffa) 8%,#fff1 35%,#fff0 62%,light-dark(#fffd,#fff8) 93%);
+  mask:linear-gradient(black 0 0) content-box,linear-gradient(black 0 0);mask-composite:exclude;
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  #app[data-finish=liquid] :is(.lg-hl,.slider)::after{content:none}
+  #app[data-finish=liquid] :is(nav,#trendRange)>.slider{background:var(--panel);outline:1px solid currentColor}
+}
+#app[data-finish=liquid] :is(nav,.section-rail,#appearance,#trendRange,#segMode,#segProfile,#segPace) :is(button.on,button[aria-pressed=true]){
+  color:var(--accent);font-weight:610;
+}
+#app[data-finish=liquid] .has-glass-lens .lg-opt{position:relative;z-index:1}
+#app[data-finish=liquid] #segMode.has-glass-lens button{
+  position:relative;border-radius:99px;background:transparent;box-shadow:none;
+}
+/* One press transform per control. The segmented lens already has its own spring. */
+@media(prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  #app[data-finish=liquid] :is(nav,.section-rail,.td-btn,#btnStop)::after{
+    transition:--ray-x .09s ease-out,--ray-y .09s ease-out;
+  }
+  #app[data-finish=liquid] :is(.td-btn,#btnStop):hover:not(:disabled){transform:none;filter:none}
+  @media(hover:hover) and (pointer:fine){
+    #app[data-finish=liquid] :is(.td-btn,#btnStop):hover:not(:disabled,:active,.pressing,[aria-busy=true]){
+      translate:0 -1px;scale:1.017;
+    }
+  }
+  #app[data-finish=liquid] :is(.td-btn,#btnStop){
+    transition:scale .32s var(--spring),translate .22s var(--spring),--beam .18s ease-out,
+      --press .26s ease-out,box-shadow .22s ease-out,background-color .18s ease-out;
+  }
+  #app[data-finish=liquid] :is(.td-btn,#btnStop):is(:active,.pressing):not(:disabled){
+    transform:none;scale:.976 .94;translate:0 .7px;--press:1;
+    transition-duration:85ms;transition-timing-function:ease-out;
+  }
+  #app[data-finish=liquid] :is(.utility-btn,#syncBalance):is(:active,.pressing):not(:disabled){
+    scale:.926;
+  }
+  #app[data-finish=liquid] .has-glass-lens .lg-opt:active:not(:disabled){transform:none}
+  #app[data-finish=liquid] :is(nav,.section-rail){transition:--beam .18s ease-out}
+}
+#app[data-finish=liquid] .configView .general-layout .card{padding-block:20px}
+#app[data-finish=liquid] .swatch{background:light-dark(#ffffff4d,#ffffff10);border:0;
+  box-shadow:inset 0 0 0 .75px var(--line),0 2px 7px -3px #12274424}
+#app[data-finish=liquid] .swatch[aria-pressed=true]{
+  box-shadow:0 0 0 2px var(--blue),0 3px 12px -5px #007aff66;
+  background:light-dark(#d1e9ff88,#279bff24)
+}
+#app[data-finish=liquid] .general-layout input[type=checkbox]{
+  box-shadow:inset 0 0 0 .75px #0000000d,inset 0 1px 2.5px #0002,0 1px .5px #fff2;
+}
+#app[data-finish=liquid] .general-layout input[type=checkbox]:checked{
+  background-color:light-dark(#22b656,#32d566);
+}
+#app[data-finish=liquid] .general-layout input[type=checkbox]:before{
+  background:linear-gradient(155deg,#fff 40%,#ecf1f6);
+  box-shadow:0 1px 3px #0b1c384d,inset 0 0 0 1px #ffffffbf;
+}
+#app[data-finish=liquid] :is(.overview-meta,#syncLabel){color:color-mix(in srgb,#263548,#f1f6ff var(--ink));font-weight:510}
+#app[data-finish=liquid] .metric .k{font-weight:540}
+#app[data-finish=liquid] .metric .v{font-weight:605}
+#app[data-finish=liquid] .metric:nth-child(3) .mini rect{fill:light-dark(#9363eb,#bd9eff)}
+#app[data-finish=liquid] .card h2{font-weight:635}
+#app[data-finish=liquid] h1#pageTitle{font-weight:675}
+#app[data-finish=liquid] header.scrolled:before{
+  background:linear-gradient(light-dark(#f6faff48,#10162140),transparent 96%);
+  mask-image:linear-gradient(black 0%,#000f 62%,transparent);
+  backdrop-filter:blur(24px) saturate(132%);
+}
+/* Secondary surfaces keep a shallower edge than the title bar. */
+html[data-finish=liquid]{
+  --field-glass:light-dark(#ffffff52,#1616163d);
+  --field-edge:inset 0 1px 1.5px light-dark(#25385316,#03091038),
+    inset 0 -1px 1px light-dark(#ffffffbb,#d9eaff20),0 0 0 .6px var(--line);
+  --action-light:light-dark(#0063ce,#98d8ff);
+  --press-tint:light-dark(#087bff,#78caff);
+}
+html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+  .acc .acts button):not(.td-btn){
+  position:relative;isolation:isolate;border-radius:99px;font-weight:500;
+  box-shadow:var(--selection-shadow);
+  color:var(--text);
+}
+html[data-finish=liquid] :is(button.primary,#closeChoice button[value=tray]):not(.td-btn){
+  font-weight:550;
+  box-shadow:var(--rim-shadow);
+}
+html[data-finish=liquid] #closeChoice button::before{content:none}
+html[data-finish=liquid] :is(#redeemRewards span,.button-link svg,.ghost svg){color:var(--action-light)}
+html[data-finish=liquid] #redeemRewards span{display:inline-flex;align-items:center}
+html[data-finish=liquid] :is(#dlgOk[data-destructive],.acc .acts [data-act=remove],button[data-trm],button[data-bulk=remove_selected]):not(.td-btn){
+  color:var(--red);--press-tint:var(--red)
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+    .acc .acts button):not(.td-btn):hover:not(:disabled){
+    background-color:color-mix(in srgb,var(--pane),var(--press-tint) 9%);
+  }
+}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+  html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+    .acc .acts button):not(.td-btn){
+    transition:scale .3s var(--spring),background-color .18s,box-shadow .18s,--press .22s,--beam .2s;
+  }
+  html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+    .acc .acts button):not(.td-btn):is(:active,.pressing):not(:disabled){
+    transform:none;scale:.973 .942;--press:1;transition-duration:85ms;
+  }
+}
+
+/* Small controls need a clear centre, with the light concentrated at
+   opposing edges. Leave the text outside the refraction layer. */
+#app[data-finish=liquid] .acc .acts{gap:8px}
+#app[data-finish=liquid] .acc .acts button{height:32px;padding:0 11px}
+@media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  html[data-finish=liquid] :is(button.ghost,button.primary,.button-link,#closeChoice button,.acc .acts button):not(.td-icon,.notice-row){
+    --pane:light-dark(#ffffff29,#ffffff0f);
+    --specular:light-dark(#fffffff5,#ffffffa6);
+    background-image:var(--rim-map,none),
+      radial-gradient(ellipse 52px 22px at var(--ray-x) var(--ray-y),rgb(255 255 255 / calc(.44 * var(--beam,0))),transparent),
+      radial-gradient(ellipse 42% 22% at 78% 102%,light-dark(#fff9,#fff4),transparent),
+      radial-gradient(ellipse 52% 33% at 20% -3%,light-dark(#fffd,#fff5),transparent),
+      linear-gradient(166deg,light-dark(#ffffff65,#ffffff20),transparent 46%,light-dark(#3b47570a,#0001) 75%,light-dark(#ffffff42,#ffffff0c));
+    box-shadow:inset 0 1px 0 light-dark(#fffb,#fff4),inset 0 -1px 1px light-dark(#fff8,#fff2),
+      inset 1px -3px 6px -4px light-dark(#22314845,#0007),0 .5px 0 .55px light-dark(#25334c20,#ffffff20),
+      0 2px 3px -2px light-dark(#12223952,#0008),0 6px 10px -6px light-dark(#25314945,#0006);
+  }
+  #app[data-finish=liquid] .acc .acts button:is([data-act=switch],[data-act=login],[data-act=resume-tasks]){
+    color:var(--accent);font-weight:570;
+  }
+}
+/* Account actions use one neutral ink tone. Destructive removal keeps the alert red. */
+#app[data-finish] .acc .acts button:not([data-act=remove]){color:#111}
+#app[data-finish] .acc .acts button[data-act=remove]{color:var(--red)}
+#app[data-finish] .acc .acts button,
+#app[data-finish] .acc .acts button:is([data-act=switch],[data-act=login],[data-act=resume-tasks]){
+  font-family:inherit;font-weight:500;
+}
+/* Older browsers keep their native picker and a themed closed control. */
+html[data-finish=liquid] :is(input.tin,input.fin,#dlgInput,textarea,select:not(.accpick)){
+  background-color:var(--field-glass);color:var(--text);border:1px solid transparent;
+  box-shadow:var(--field-edge);border-radius:13px;
+}
+html[data-finish=liquid] :is(input.tin,input.fin,#dlgInput,textarea)::placeholder{
+  color:color-mix(in srgb,var(--muted) 88%,transparent);opacity:1;
+}
+html[data-finish=liquid] :is(input.tin,input.fin,#dlgInput,textarea,select:not(.accpick)):disabled{
+  opacity:.65;cursor:not-allowed
+}
+@media(forced-colors:none){
+  html[data-finish=liquid] select:not(.accpick):where(.tin,.fin,#browserPreference,.history-filter select,.feedback-form select){
+    appearance:none;padding-inline:12px 30px;cursor:pointer;
+    background-color:var(--pane);box-shadow:var(--selection-shadow);
+    background-image:linear-gradient(45deg,transparent 41%,var(--muted) 43% 63%,transparent 65%),
+      linear-gradient(-45deg,transparent 41%,var(--muted) 43% 63%,transparent 65%),
+      linear-gradient(158deg,light-dark(#ffffff52,#ffffff18),transparent 58%);
+    background-position:right 16px center,right 12px center,center;
+    background-size:5px 6px,5px 6px,100% 100%;background-repeat:no-repeat;
+  }
+  html[data-finish=liquid] select option{color:var(--text);background-color:var(--panel)}
+}
+html[data-finish=liquid] :is(input.tin,input.fin,#dlgInput,textarea,select:not(.accpick)):focus-visible{
+  outline:2px solid var(--action-light);outline-offset:2px
+}
+
+/* Selection stays visible without a hard outline around the whole card. */
+#app[data-finish=liquid] :is(.acc.cur,.acc:has([data-select-account]:checked),.configView .mode-choice.on){
+  background:linear-gradient(137deg,light-dark(#ffffff4a,#ffffff16),transparent 60%),var(--surface);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 40%,transparent),
+    inset 0 1.5px 1px var(--specular),var(--softshadow);
+  border-color:transparent;
+}
+#app[data-finish=liquid] .configView .mode-choice.on:not(:focus-visible){outline:none}
+#app[data-finish=liquid] .configView .mode-choice:focus-visible{outline:2px solid var(--action-light);outline-offset:3px}
+#app[data-finish=liquid] .mode-current::before{content:"✓";margin-right:5px}
+
+/* A quiet reading surface with distinct colors for each severity. */
+html[data-finish=liquid] .logbox{
+  color:var(--text);border:0;border-radius:17px;box-shadow:var(--field-edge);
+  background:linear-gradient(152deg,light-dark(#f7fbff99,#172a40b8),light-dark(#f4f8ff82,#101c30bb));
+}
+html[data-finish=liquid] .logbox .lg{color:light-dark(#25354b,#e1ecfa)}
+html[data-finish=liquid] .logbox .lg.ok{color:light-dark(#00603e,#74edb6)}
+html[data-finish=liquid] .logbox .lg.warn{color:light-dark(#844309,#ffcf89)}
+html[data-finish=liquid] .logbox .lg.error{color:light-dark(#a62725,#ffaba6)}
+html[data-finish=liquid] #notificationList{
+  background:var(--field-glass);box-shadow:var(--field-edge);
+}
+html[data-finish=liquid] #toast{
+  background:linear-gradient(145deg,light-dark(#ffffff59,#ffffff14),transparent 68%),light-dark(#f3f8ffeb,#202c3aeb);
+  box-shadow:var(--softshadow);border-color:var(--line);
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+    .acc .acts button,
+    .logbox,#notificationList,#toast,input.tin,input.fin,#dlgInput,textarea,select:not(.accpick)):not(.td-icon){
+    background-color:var(--panel);box-shadow:none;border:1px solid currentColor;backdrop-filter:none;
+  }
+  html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,.logbox,#toast,.acc .acts button):not(.td-icon){
+    background-image:none;
+  }
+  #app[data-finish=liquid] :is(.acc.cur,.acc:has([data-select-account]:checked),.configView .mode-choice.on:not(:focus-visible)){
+    background:var(--panel);outline:2px solid currentColor;outline-offset:-2px
+  }
+}
+
+/* Larger transient panels scatter more light to keep the text legible. */
+@media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  html[data-finish=liquid] :is(.dlg,.run-dialog,#closeChoice){
+    border:1px solid light-dark(#ffffffad,#ffffff36);
+    background:linear-gradient(158deg,light-dark(#ffffff73,#ffffff12),transparent 55%),light-dark(#f4f7fbd4,#20252cd9);
+    backdrop-filter:blur(32px) saturate(135%);
+    box-shadow:inset 0 1px 1px light-dark(#fff9,#ffffff30),0 1px 3px #0a152329,0 22px 70px -14px #07122561;
+  }
+  html[data-finish=liquid] :is(.run-dialog,#closeChoice)::backdrop{
+    background:light-dark(#1823381c,#0309123d);backdrop-filter:blur(3px)
+  }
+}
+@media (max-width:960px){
+  #app .section-rail button{font-size:14px;gap:6px;height:40px}
+}
+
+@media(max-width:730px){
+  #app[data-finish=liquid] .configView .general-layout .card{padding-block:12px}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  #app[data-finish=liquid] :is(nav,.section-rail,.td-btn,#btnStop){
+    background:var(--panel);backdrop-filter:none;box-shadow:0 0 0 1px var(--line2)
+  }
+  #app[data-finish=liquid] :is(nav,.section-rail,.td-btn,#btnStop)::after,
+  html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
+    .acc .acts button):not(.td-btn)::after{content:none}
+  #app[data-finish=liquid] :is(nav,.td-btn,#btnStop)::before{content:none}
+  #app[data-finish=liquid] header.scrolled:before{background:var(--bg);backdrop-filter:none;mask-image:none}
+}
+
+@media(max-width:1190px){
+  #app header{padding-inline:16px;gap:8px}
+  #app .content{padding-inline:20px}
+  #app nav .navitem{padding-inline:11px;font-size:14px}
+  #app .metric{padding:16px 14px;column-gap:6px}
+  #app .metric .mini{top:44px;right:12px}
+  #app .hero{gap:12px}
+  #app .dashboard{grid-template-columns:minmax(0,1.5fr) minmax(310px,1fr)}
+  #app .dashboard .card,#app .recent-list{padding:18px}
+}
+@media(min-width:731px) and (max-width:1030px){
+  #app header{grid-template-columns:minmax(max-content,1fr) max-content minmax(max-content,1fr)}
+  #app header nav{justify-self:center}
+}
+@media(max-width:1030px){
+  #app .toptools{gap:6px}
+  #app nav .navitem{padding-inline:8px;font-size:13px;gap:5px}
+  #app .metric .stat-icon{display:grid}
+  #app .metric .k{font-size:13px}
+  #app .metric .sub{font-size:12px}
+  #app .recent-line{padding-inline:6px;font-size:12px}
+  #app .metric .mini{width:28%}
+  #app #appearance button{padding-inline:10px}
+}
+@media(max-width:885px){
+  #app .hero{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #app .metric .mini{width:32%;max-width:95px}
+  #app .dashboard{grid-template-columns:minmax(0,1fr) 282px;gap:12px}
+  #app .dashboard-column{gap:12px}
+  #app .dashboard .card{padding:14px}
+  #app .home-health strong,#app .home-schedule strong,#app .card h2{font-size:16px}
+  #app h1#pageTitle{font-size:26px}
+  #app .section-head{gap:6px}
+  #app #trendRange button{padding-inline:9px}
+}
+@media(max-width:730px){
+  html:root{--bar:64px}
+  #app .content{padding:var(--bar) 12px calc(98px + env(safe-area-inset-bottom))}
+  #app nav,#app nav.has-glass-lens{height:62px;padding:5px;gap:0}
+  #app nav .navitem{height:52px;font-size:11px;gap:2px;padding:0}
+  #app .dashboard{grid-template-columns:minmax(0,1fr)}
+  #app .heading,#app .configView .heading{padding:12px 0;min-height:64px}
+  #app .brand b{font-size:16px}
+  #app .configView .general-layout .card,#app .configView .card{padding:12px 15px}
+  #app .section-rail{padding:5px;gap:2px}
+  #app .section-rail button{height:40px;font-size:13px;gap:2px}
+  #app .swatches{gap:9px}
+  #app .swatch span{font-size:12px;padding:0 6px}
+  #app .swatch span:after{width:14px;height:14px}
+  #app .recent-list{padding:13px}
+  #app .task-action#btnRun{padding-inline:13px;font-size:14px}
+  #app .account-picker.td-btn{min-width:0;width:min(43vw,176px)}
+  #app .home-schedule-actions .td-btn{padding-inline:10px}
+}
+@media(max-width:520px){
+  #app .general-layout .pref-line:first-child{flex-direction:column;align-items:start;gap:12px}
+  #app #appearance{width:100%}
+  #app #appearance button{flex:auto;justify-content:center;gap:4px;padding-inline:2px;font-size:13px}
+  #app .metric{padding:13px 10px;grid-template-rows:24px minmax(40px,auto) auto}
+  #app .metric .mini{display:none}
+  #app .metric:has(.mini) .v{padding-right:0}
+  #app .metric .stat-icon svg{width:18px}
+  #app .metric .k{font-size:12px}
+  #app .hero{gap:9px}
+  #app #windowPreferences select{min-width:0}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  #app[data-finish]{--surface:var(--panel);--td-button:var(--panel);background:var(--bg)}
+  #app[data-finish] :is(nav,.card,.metric,.td-btn){backdrop-filter:none}
+  #app nav:before{background:var(--panel)}
+}
+
+/* First launch, recovery and compact desktop layouts. */
+#participationDialog .run-dialog-head{justify-content:flex-start;margin-bottom:8px}
+#participationDialog h2{font-size:20px;letter-spacing:-.025em}
+#participationHint{margin:0 0 17px;line-height:1.6}
+#participationMode .mode-choice{
+  display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:4px 12px;
+  background:var(--neutral);border:1px solid var(--line);box-shadow:none;padding:14px 16px;
+  color:var(--text);width:100%;transition:background-color .15s,border-color .15s
+}
+#participationMode .mode-choice svg{
+  grid-area:1 / 1 / 3 / 2;width:32px;height:32px;padding:6px;box-sizing:border-box;
+  color:var(--accent);background:var(--faint);border-radius:10px;fill:none;
+  stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round
+}
+#participationMode strong{font-size:15px}
+#participationMode .sub{grid-area:2 / 2 / 3 / 4;color:var(--muted);font-size:13px}
+#participationMode .mode-current{grid-area:1 / 3}
+#participationMode .mode-choice:is(.on,:hover:not(:disabled),:focus-visible){
+  background:color-mix(in srgb,var(--blue) 9%,var(--faint));border-color:var(--blue)
+}
+#participationMode .mode-choice:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#deferSetupRow{justify-content:flex-end}
+#app :is(#recentRows,#runHistoryList)>.empty,#app #accEmpty{padding:clamp(18px,4vh,38px) 10px;line-height:1.65;text-wrap:balance}
+#app .empty>strong{display:block;font-weight:600;font-size:15px;color:var(--text);margin-bottom:4px}
+#app #startupIssue{border:1px solid color-mix(in srgb,var(--amber) 42%,var(--line));overflow-wrap:anywhere}
+#app #startupIssue[data-initial]:not([hidden])~*,#app .content:has(#startupIssue[data-initial]) .page-actions{display:none}
+#app #reconnectTitle{color:var(--amber)}
+#app #accEmpty{margin-top:12px;background:var(--card);box-shadow:var(--sh)}
+#app #retryStartup{min-width:92px}
+#app #updateTransfer:not([hidden]){padding:14px 17px;border:1px solid var(--line);border-radius:17px;background:var(--soft)}
+#app #updateTransferStatus{margin:0;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
+#app #updateTransfer[data-state=ready] #updateTransferStatus{color:var(--green)}
+#app #updateTransfer[data-state=failed] #updateTransferStatus{color:var(--red)}
+#app #updateTransfer[data-state=unprotected] #updateRecovery,#app #updateTransfer[data-state=unknown] #updateTransferStatus{color:var(--amber)}
+#app #updateProgress:not([hidden]){margin:12px 0 2px;height:7px;border-radius:8px;overflow:hidden}
+@media(forced-colors:none){
+  #app #updateProgress[value]{appearance:none;background:var(--neutral);border:0}
+  #updateProgress[value]::-webkit-progress-bar{background:transparent}
+  #updateProgress[value]::-webkit-progress-value{border-radius:8px;background:linear-gradient(90deg,var(--blue),var(--accent))}
+  #updateProgress[value]::-moz-progress-bar{border-radius:8px;background:var(--blue)}
+}
+#app #updateGuide button{margin:7px 6px 0 0;max-width:100%;white-space:normal}
+#app #manualUpdateSteps{margin-top:14px;font-size:13px}
+#manualUpdateSteps li+li{margin-top:6px}
+#app #updateRecovery,#app #updateArchivePath{overflow-wrap:anywhere;line-height:1.6}
+@media(max-height:720px){
+  #participationDialog{padding:18px 22px;max-height:94dvh}
+  #participationMode .mode-choice{padding:10px 12px;gap:3px 10px}
+  #participationHint,#participationDialog .run-dialog-head{margin-bottom:8px}
+  #deferSetupRow{margin-top:9px}
+  #app .configView .general-layout .card{padding-block:14px}
+  #app .configView .pref-line{padding-block:9px}
+  #app #skeleton i:not(:first-child){height:clamp(122px,36vh,245px)}
+}
+@media(max-width:1060px){
+  #app #historyFilters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(142px,100%),1fr));gap:10px}
+  #app #historyFilters select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+  #app #historyFilters .chk{align-self:end}
+}
+@media(max-width:460px){
+  #participationMode .mode-choice{grid-template-columns:minmax(0,1fr) auto;padding:12px}
+  #participationMode .mode-choice svg{display:none}
+  #participationMode .sub{grid-column:1/-1}
+  #participationMode .mode-current{grid-column:2}
+  #participationDialog h2{font-size:17px}
+}
+@media(prefers-reduced-motion:reduce){#participationMode .mode-choice{transition:none}}
+
+/* Use the browser's own top layer, keyboard navigation, form state and scrolling.
+   Engines without customizable selects retain their native picker. */
+@supports (appearance:base-select) and selector(select::picker(select)){
+  @media(forced-colors:none){
+    html[data-finish] select:not([multiple]):not([size]),
+    html[data-finish] select::picker(select){appearance:base-select}
+    html[data-finish] select:not([multiple]):not([size]){
+      align-items:center;gap:8px;white-space:nowrap;background-image:none;
+    }
+    html[data-finish] select:not(.accpick):not([multiple]):not([size]){
+      padding-inline:12px;cursor:pointer;
+    }
+    html[data-finish] select:not([multiple]):not([size]):disabled{cursor:not-allowed}
+    html[data-finish] select > button:has(selectedcontent){
+      all:unset;display:block;min-width:0;flex:1;overflow:hidden;
+    }
+    select selectedcontent{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    select::picker-icon{
+      content:"";flex:none;width:7px;height:7px;margin:-3px 2px 0 auto;
+      border:solid currentColor;border-width:0 1.6px 1.6px 0;rotate:45deg;color:var(--muted);
+    }
+    select:open::picker-icon{rotate:225deg;margin-top:3px}
+    #accPick::picker-icon{display:none}
+    #accPick:open + .chevron{rotate:180deg;translate:0 -4px}
+    html[data-finish] select::picker(select){
+      padding:5px;margin-block:5px;min-width:anchor-size(width);
+      max-width:min(440px,calc(100vw - 20px));max-height:min(340px,48dvh);
+      overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+      border:1px solid var(--line2);border-radius:12px;
+      background:var(--panel);color:var(--text);
+      box-shadow:0 9px 26px -8px #0b1e4440;
+      font:14px/1.45 system-ui,"Segoe UI","Microsoft YaHei",sans-serif;
+    }
+    html[data-finish] select option{
+      display:flex;align-items:center;gap:9px;padding:8px 11px;border-radius:8px;
+      background:transparent;color:inherit;font:inherit;white-space:normal;overflow-wrap:anywhere;
+      cursor:pointer;
+    }
+    html[data-finish] select option[hidden]{display:none}
+    html[data-finish] select option:disabled{opacity:.5;cursor:not-allowed}
+    html[data-finish] select option:checked{
+      color:var(--accent);background:color-mix(in srgb,var(--blue) 11%,transparent);font-weight:600
+    }
+    html[data-finish] select option:enabled:is(:hover,:focus-visible){
+      background:color-mix(in srgb,var(--blue) 17%,transparent)
+    }
+    html[data-finish] select option:focus-visible{outline:1.5px solid var(--accent);outline-offset:-2px}
+    select option::checkmark{order:1;margin-inline-start:auto;color:var(--accent)}
+    /* Keep the native top layer. A check marks the saved choice while the
+       raised glass follows the pointer or keyboard, never both rows. */
+    html[data-finish=liquid] select::picker(select){
+      border-radius:20px;padding:6px;color:var(--text);
+    }
+    html[data-finish=liquid] select option{
+      border-radius:14px;color:inherit;font-weight:400;
+    }
+    html[data-finish=liquid] select option:checked{
+      background:transparent;color:inherit;font-weight:600;
+    }
+    html[data-finish=liquid] select option::checkmark{color:currentColor;font-weight:600}
+    html[data-finish=liquid] select option:enabled:is(:hover,:focus-visible){
+      background:var(--selection);
+    }
+    html[data-finish=liquid] select:has(option:enabled:hover) option:focus-visible:not(:hover){
+      background:transparent;outline:none;
+    }
+    html[data-finish=liquid] select option:focus-visible{outline-color:currentColor}
+    @media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference){
+      @supports (backdrop-filter:blur(1px)){
+        html[data-finish=liquid] select::picker(select){
+          /* WebView can skip the blur on a top-layer picker. Diffuse the
+             centre enough to keep the text readable over other controls. */
+          background:
+            linear-gradient(155deg,light-dark(#ffffff87,#ffffff20),transparent 38%),
+            linear-gradient(335deg,light-dark(#ffffff61,#ffffff0e),transparent 32%),
+            light-dark(rgb(241 241 244/.81),rgb(32 32 35/.85));
+          backdrop-filter:blur(30px) saturate(125%);
+          transform:translateZ(0);
+          border-color:light-dark(#ffffffb0,#ffffff35);
+          box-shadow:inset 0 1px 1px var(--specular),inset 0 -1px 1px light-dark(#fff9,#fff2),
+            inset 0 -6px 10px -9px #12131a55,0 0 0 .6px light-dark(#17182124,#0005),
+            0 2px 5px #0001,0 14px 30px -10px light-dark(#10111955,#0009);
+        }
+      }
+      html[data-finish=liquid] select:open:not(:has(option:enabled:is(:hover,:focus-visible))) option:checked:enabled,
+      html[data-finish=liquid] select option:enabled:hover,
+      html[data-finish=liquid] select:not(:has(option:enabled:hover)) option:enabled:focus-visible{
+        background:linear-gradient(155deg,light-dark(#ffffff70,#ffffff1c),transparent 64%),
+          light-dark(#ffffff52,#ffffff14);
+        box-shadow:var(--selection-shadow);
+      }
+    }
+    @media(prefers-reduced-motion:no-preference){
+      select::picker-icon,#accPick + .chevron{transition:rotate .19s ease}
+      select:open::picker(select){animation:picker-in .16s ease-out}
+      html[data-finish=liquid] select:open::picker(select){
+        animation:picker-in .26s cubic-bezier(.18,.85,.24,1.08);
+      }
+      @keyframes picker-in{from{opacity:0;scale:.98}}
+    }
+  }
+}
+@media(forced-colors:none){
+  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]){
+    appearance:none;display:inline-grid;place-items:center;flex:none;
+    width:17px;height:17px;margin:0;cursor:pointer;vertical-align:middle;
+    border-radius:5px;border:1px solid color-mix(in srgb,var(--muted) 60%,transparent);
+    background:var(--faint);
+  }
+  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]):is(:checked,:indeterminate){
+    background:#076cd9;border-color:transparent;
+  }
+  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]):checked::before{
+    content:"";width:5px;height:9px;rotate:45deg;border:solid white;border-width:0 2px 2px 0;margin-top:-2px;
+  }
+  #selectVisibleAccounts:indeterminate::before{content:"";width:9px;height:2px;background:white;border:0;rotate:none;margin:0}
+}
+/* About shares the settings rail. Keep the active pane in normal scroll flow. */
+.about-panel:not([hidden]){display:grid;gap:16px;min-width:0}
+.about-panel>.card{margin:0;min-width:0}
+.about-panel .sub{line-height:1.7}
+.about-panel p:last-child{margin-bottom:0}
+.app-identity{display:flex;align-items:center;gap:16px}
+#app .app-identity .logo{width:52px;height:52px;flex:none}
+#app .app-identity h2{font-size:22px;margin:0 0 3px}
+#aboutBox{font-size:14px;color:var(--muted);line-height:1.6}
+.about-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#app .about-links button{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;
+  height:auto;min-height:78px;text-align:left;padding:14px 18px;white-space:normal;
+  color:var(--text);background:var(--faint);border-radius:16px;box-shadow:none;border:1px solid var(--line)
+}
+#app[data-finish=minimal] .about-links button{border-radius:10px}
+#app .about-links button:is(:hover,:focus-visible){border-color:var(--accent)}
+.about-links svg{width:23px;height:23px;fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.about-links b,.about-links small{display:block;line-height:1.5}
+.about-links b{font-size:15px;font-weight:620}
+.about-links small{font-size:13px;font-weight:400;color:var(--muted);margin-top:2px}
+.about-links button::after{content:'';width:7px;height:7px;transform:rotate(45deg);border:solid var(--muted);border-width:1.5px 1.5px 0 0}
+#networkResult:not(:empty){margin-top:12px}
+#aboutSupport .srow>div{min-width:0}
+#aboutSupport .srow .td{font-size:13px;overflow-wrap:anywhere;word-break:normal}
+#aboutSupport .srow .tt{font-size:14px;font-weight:580}
+#aboutPaths .vv{min-width:0;overflow-wrap:anywhere}
+@media(min-width:1100px){
+  #selfBox{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+  #selfBox .srow:nth-last-child(2):nth-child(odd){border-bottom:0}
+}
+@media(max-width:650px){
+  .about-links{grid-template-columns:minmax(0,1fr);gap:8px}
+  #app .about-links button{min-height:66px;padding:10px 14px}
+  #app .app-identity h2{font-size:18px}
+  #app .app-identity .logo{width:42px;height:42px}
+  #aboutBox{font-size:12px}
+}
+@media(max-width:380px){#app .section-rail button{font-size:12px}}
+/* Tide UI sweep with live controls above the page snapshots. */
+@keyframes td-sweep {
+    0% { mask-position: 50% 85%; animation-timing-function: ease-in-out; }
+    18.67% { mask-position: 50% 78%; animation-timing-function: cubic-bezier(.26,.64,.52,1); }
+    100% { mask-position: 50% 0%; }
+}
+@keyframes td-sweep-light {
+    0%, 100% { opacity: 0; }
+    18.67% { opacity: .5; }
+    34% { opacity: .86; }
+    52% { opacity: .46; }
+    74% { opacity: .09; }
+}
+@keyframes td-sweep-dim {
+    0%, 26%, 100% { filter: brightness(1); }
+    18.67% { filter: brightness(.91); }
+}
+
+html[data-tide-sweep] {
+    --td-crest: ellipse 160% 80% at clamp(28%, var(--td-sweep-x), 72%) -30%;
+    --td-travel: td-sweep 3320ms linear both;
+}
+html[data-tide-sweep] .td-sweep-band {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    view-transition-name: td-band;
+    background: linear-gradient(165deg,
+        rgb(247 251 255 / .82), rgb(217 229 242 / .74) 32%,
+        rgb(181 198 218 / .68) 58%, rgb(255 255 255 / .88));
+}
+html[data-tide-sweep][data-tide-mode="dark"] .td-sweep-band {
+    background: linear-gradient(165deg,
+        rgb(168 192 223 / .84), rgb(113 134 163 / .76) 32%,
+        rgb(63 78 101 / .82) 58%, rgb(21 27 39 / .90));
+}
+html[data-tide-sweep]::view-transition { pointer-events: none; }
+html[data-tide-sweep]::view-transition-group(*) { animation: none; }
+html[data-tide-sweep]::view-transition-new(*),
+html[data-tide-sweep]::view-transition-old(*) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+html[data-tide-sweep]::view-transition-group(td-band) { z-index: 2; }
+html[data-tide-sweep] #themeBtn { view-transition-name: tone-toggle }
+html[data-tide-sweep] #appearance { view-transition-name: tone-options }
+html[data-tide-sweep]::view-transition-group(tone-toggle),
+html[data-tide-sweep]::view-transition-group(tone-options) { z-index: 3 }
+html[data-tide-sweep]::view-transition-old(tone-toggle),
+html[data-tide-sweep]::view-transition-old(tone-options) { display:none }
+html[data-tide-sweep]::view-transition-old(root),
+html[data-tide-sweep]::view-transition-new(td-band) {
+    z-index: 1;
+    mask-size: 100% 300%;
+    mask-repeat: no-repeat;
+}
+html[data-tide-sweep]::view-transition-old(root) {
+    mask-image: radial-gradient(var(--td-crest), transparent 95%, #000 105%);
+    animation: var(--td-travel), td-sweep-dim 3320ms ease-in-out both;
+}
+html[data-tide-sweep]::view-transition-new(td-band) {
+    mask-image: radial-gradient(var(--td-crest), transparent 74%, #0002 88%, #0008 94%,
+        #000 100%, #0009 106%, #0002 112%, transparent 118%);
+    animation: var(--td-travel), td-sweep-light 3320ms ease-in-out both;
+}
+
+/* Non-sweep fallback and material changes. */
+@property --tone-radius{syntax:"<percentage>";inherits:false;initial-value:0%}
+@media(prefers-reduced-motion:no-preference){
+  html:not([data-tide-sweep])::view-transition-old(root){animation:theme-old .82s cubic-bezier(.22,.72,.28,1) both}
+  html:not([data-tide-sweep])::view-transition-new(root){
+    animation:theme-new .82s cubic-bezier(.22,.72,.28,1) both;
+    mask-image:radial-gradient(circle farthest-corner at var(--tone-x) var(--tone-y),
+      black calc(var(--tone-radius) - 9%),transparent var(--tone-radius));
+  }
+  @keyframes theme-old{from{opacity:1}to{opacity:.08}}
+  @keyframes theme-new{from{--tone-radius:0%}to{--tone-radius:118%}}
+  html.theme-anim #app[data-finish=liquid]{
+    transition:--night .4s cubic-bezier(.4,0,.2,1),background-color .38s ease;
+  }
+  html.theme-anim #app[data-finish=liquid] :is(.navitem,.seg button,.card,.acc,.tab){
+    transition:box-shadow .38s ease,border-color .38s ease;
+  }
+  html.theme-anim #app[data-finish=minimal],
+  html.theme-anim #app[data-finish=minimal] :is(.card,.metric,.acc,.section-rail,.brand,.navitem,.k,.sub,button,select,input),
+  html.theme-anim :is(body,.dlg){
+    transition:background-color .38s ease,color .3s ease,border-color .38s ease,box-shadow .38s ease;
+  }
+}
+/* RC1 liquid glass refinement. Kept separate from the legacy Tide rules so
+   the minimal finish and the day/night sweep remain independent. */
+@media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
+  html[data-finish=liquid]{
+    --glass-clear:light-dark(rgb(255 255 255/.075),rgb(255 255 255/.026));
+    --glass-milk:light-dark(rgb(255 255 255/.23),rgb(255 255 255/.062));
+    --glass-shade:light-dark(rgb(18 24 34/.18),rgb(0 0 0/.50));
+    --glass-reflect:light-dark(rgb(255 255 255/.94),rgb(255 255 255/.54));
+    --glass-hairline:light-dark(rgb(255 255 255/.82),rgb(255 255 255/.26));
+  }
+  /* The pane is a thin dielectric slab: almost clear in the middle, with a
+     thicker absorbing edge, a bright top bevel and a bounced bottom bevel. */
+  #app[data-finish=liquid] :is(.metric,.card:not(.hero),.recent-list,.section-rail,.acc,.account-bulk-panel){
+    position:relative;isolation:isolate;
+    border:0;
+    background:
+      radial-gradient(ellipse 54% 7% at 30% 0%,var(--glass-reflect),transparent 78%),
+      radial-gradient(ellipse 46% 10% at 78% 101%,light-dark(rgb(255 255 255/.46),rgb(255 255 255/.09)),transparent 78%),
+      linear-gradient(148deg,var(--glass-milk) 0%,var(--glass-clear) 44%,light-dark(rgb(255 255 255/.035),rgb(255 255 255/.016)) 66%,light-dark(rgb(255 255 255/.16),rgb(255 255 255/.052)) 100%),
+      light-dark(rgb(255 255 255/.105),rgb(12 13 15/.34));
+    box-shadow:
+      inset 0 1.4px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.34)),
+      inset 0 -1.4px 0 light-dark(rgb(255 255 255/.86),rgb(255 255 255/.22)),
+      inset 1.2px 0 0 light-dark(rgb(255 255 255/.54),rgb(255 255 255/.12)),
+      inset -1.2px 0 0 light-dark(rgb(255 255 255/.46),rgb(255 255 255/.10)),
+      inset 0 4px 7px -6px light-dark(rgb(255 255 255/.58),rgb(255 255 255/.19)),
+      inset 0 -5px 9px -8px var(--glass-shade),
+      inset 0 0 0 .65px light-dark(rgb(42 55 75/.17),rgb(255 255 255/.11)),
+      0 .5px .7px light-dark(rgb(18 28 44/.15),rgb(0 0 0/.55)),
+      0 4px 9px -6px light-dark(rgb(18 27 43/.24),rgb(0 0 0/.58)),
+      0 16px 32px -19px light-dark(rgb(18 27 43/.30),rgb(0 0 0/.70));
+    backdrop-filter:blur(22px) saturate(132%) brightness(1.035);
+  }
+  #app[data-finish=liquid] :is(.metric,.card:not(.hero),.recent-list,.section-rail,.acc,.account-bulk-panel)::before{
+    content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:inherit;padding:1px;
+    background:
+      radial-gradient(ellipse 45% 8% at 26% 0%,rgb(255 255 255/.98),transparent 72%),
+      radial-gradient(ellipse 36% 8% at 77% 100%,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.42)),transparent 74%),
+      linear-gradient(132deg,light-dark(rgb(255 255 255/.88),rgb(255 255 255/.38)),transparent 28%,light-dark(rgb(255 255 255/.14),rgb(255 255 255/.05)) 52%,light-dark(rgb(255 255 255/.50),rgb(255 255 255/.16)) 78%,light-dark(rgb(255 255 255/.90),rgb(255 255 255/.32)));
+    mask:linear-gradient(black 0 0) content-box,linear-gradient(black 0 0);
+    mask-composite:exclude;
+  }
+  #app[data-finish=liquid] .hero .metric{
+    background:
+      radial-gradient(ellipse 68% 22% at 23% -3%,light-dark(rgb(255 255 255/.86),rgb(255 255 255/.18)),transparent 76%),
+      radial-gradient(ellipse 60% 28% at 83% 105%,light-dark(rgb(255 255 255/.52),rgb(255 255 255/.10)),transparent 78%),
+      linear-gradient(153deg,light-dark(rgb(255 255 255/.27),rgb(255 255 255/.082)),light-dark(rgb(255 255 255/.075),rgb(255 255 255/.025)) 48%,light-dark(rgb(255 255 255/.14),rgb(255 255 255/.05))),
+      light-dark(rgb(255 255 255/.085),rgb(12 13 15/.31));
+    backdrop-filter:blur(24px) saturate(138%) brightness(1.045);
+  }
+  #app[data-finish=liquid] .configView .section-rail{
+    background:
+      radial-gradient(ellipse 84% 10% at 30% 0%,light-dark(rgb(255 255 255/.82),rgb(255 255 255/.15)),transparent 78%),
+      linear-gradient(156deg,light-dark(rgb(255 255 255/.21),rgb(255 255 255/.058)),light-dark(rgb(255 255 255/.055),rgb(255 255 255/.018)) 50%,light-dark(rgb(255 255 255/.12),rgb(255 255 255/.038))),
+      light-dark(rgb(255 255 255/.085),rgb(12 13 15/.30));
+  }
+  /* Capsule controls use a narrower lens radius than cards and keep the
+     lettering on a separate layer above the refracted backdrop. */
+  #app[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,.acc .acts button):not(.td-btn),
+  #app[data-finish=liquid] :is(.td-btn,#btnStop,.section-rail,.home-schedule-actions button){
+    background:
+      var(--rim-map,none) center/100% 100% no-repeat,
+      radial-gradient(ellipse 58% 17% at 28% 0%,light-dark(rgb(255 255 255/.95),rgb(255 255 255/.28)),transparent 76%),
+      radial-gradient(ellipse 52% 19% at 76% 102%,light-dark(rgb(255 255 255/.72),rgb(255 255 255/.18)),transparent 78%),
+      radial-gradient(ellipse 74% 85% at var(--flash,50%) var(--touch-y,50%),rgb(255 255 255/calc(.20 * var(--press,0))),transparent 78%),
+      radial-gradient(ellipse 50px 19px at var(--ray-x) var(--ray-y),rgb(255 255 255/calc(.36 * var(--beam,0))),transparent),
+      linear-gradient(165deg,light-dark(rgb(255 255 255/.24),rgb(255 255 255/.075)),light-dark(rgb(255 255 255/.055),rgb(255 255 255/.015)) 48%,light-dark(rgb(255 255 255/.12),rgb(255 255 255/.035))),
+      light-dark(rgb(255 255 255/.085),rgb(255 255 255/.035));
+    box-shadow:
+      inset 0 1.25px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.42)),
+      inset 0 -1.25px 0 light-dark(rgb(255 255 255/.86),rgb(255 255 255/.28)),
+      inset 1.4px 0 1px light-dark(rgb(255 255 255/.60),rgb(255 255 255/.14)),
+      inset -1.4px 0 1px light-dark(rgb(255 255 255/.52),rgb(255 255 255/.12)),
+      inset 0 -4px 7px -5px light-dark(rgb(20 29 43/.32),rgb(0 0 0/.55)),
+      inset 0 4px 6px -4px light-dark(rgb(255 255 255/.48),rgb(255 255 255/.16)),
+      0 .5px .7px light-dark(rgb(18 29 46/.25),rgb(0 0 0/.58)),
+      0 4px 8px -5px light-dark(rgb(18 29 46/.34),rgb(0 0 0/.68)),
+      0 11px 20px -12px light-dark(rgb(18 29 46/.28),rgb(0 0 0/.72));
+    backdrop-filter:var(--refraction,blur(18px) saturate(138%)) brightness(1.035);
+  }
+  #app[data-finish=liquid] :is(nav,.utility-btn,.task-action,.account-picker):before{
+    background:
+      radial-gradient(ellipse 70% 34% at 28% 0%,light-dark(rgb(255 255 255/.72),rgb(255 255 255/.16)),transparent 76%),
+      radial-gradient(ellipse 58% 28% at 77% 105%,light-dark(rgb(255 255 255/.48),rgb(255 255 255/.10)),transparent 78%),
+      linear-gradient(156deg,light-dark(rgb(255 255 255/.23),rgb(255 255 255/.066)),light-dark(rgb(255 255 255/.05),rgb(255 255 255/.014)) 50%,light-dark(rgb(255 255 255/.13),rgb(255 255 255/.034)));
+    backdrop-filter:var(--refraction,blur(18px) saturate(138%)) brightness(1.035);
+  }
+  #app[data-finish=liquid] :is(nav,.utility-btn,.task-action,.account-picker):after{
+    padding:1.15px;
+    background:
+      radial-gradient(ellipse 62% 24% at 24% 0%,rgb(255 255 255/.98),transparent 74%),
+      radial-gradient(ellipse 50% 23% at 79% 103%,light-dark(rgb(255 255 255/.90),rgb(255 255 255/.38)),transparent 76%),
+      linear-gradient(145deg,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.38)),light-dark(rgb(255 255 255/.18),rgb(255 255 255/.06)) 42%,light-dark(rgb(255 255 255/.50),rgb(255 255 255/.14)) 72%,light-dark(rgb(255 255 255/.90),rgb(255 255 255/.28)));
+  }
+  #app[data-finish=liquid] :is(.lg-hl,.slider){
+    background:
+      radial-gradient(ellipse 64% 18% at 26% 0%,light-dark(rgb(255 255 255/.98),rgb(255 255 255/.34)),transparent 76%),
+      radial-gradient(ellipse 58% 22% at 76% 103%,light-dark(rgb(255 255 255/.72),rgb(255 255 255/.18)),transparent 78%),
+      linear-gradient(158deg,light-dark(rgb(255 255 255/.27),rgb(255 255 255/.09)),light-dark(rgb(255 255 255/.08),rgb(255 255 255/.026)) 54%,light-dark(rgb(255 255 255/.14),rgb(255 255 255/.05))),
+      light-dark(rgb(255 255 255/.085),rgb(255 255 255/.035));
+    box-shadow:
+      inset 0 1.1px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.48)),
+      inset 0 -1px 0 light-dark(rgb(255 255 255/.78),rgb(255 255 255/.24)),
+      inset 0 4px 6px -5px light-dark(rgb(255 255 255/.55),rgb(255 255 255/.17)),
+      inset 0 -4px 7px -6px light-dark(rgb(17 28 44/.38),rgb(0 0 0/.64)),
+      0 .5px .8px light-dark(rgb(17 28 44/.26),rgb(0 0 0/.66)),
+      0 3px 7px -4px light-dark(rgb(17 28 44/.36),rgb(0 0 0/.72));
+  }
+  #app[data-finish=liquid] :is(.lg-hl,.slider)::after{
+    padding:1.15px;
+    background:
+      radial-gradient(ellipse 42px 20px at var(--glint-x,50%) var(--glint-y,0%),rgb(255 255 255/var(--glint-strength,0)),transparent),
+      linear-gradient(145deg,light-dark(rgb(255 255 255/.98),rgb(255 255 255/.42)),light-dark(rgb(255 255 255/.22),rgb(255 255 255/.06)) 38%,transparent 62%,light-dark(rgb(255 255 255/.62),rgb(255 255 255/.18)) 88%,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.32)));
+  }
+  /* These rules intentionally follow the older high-specificity overrides. */
+  #app[data-finish=liquid] :is(.metric,.configView .card,section[data-page=home] .card:not(.hero)){
+    backdrop-filter:blur(22px) saturate(132%) brightness(1.035);
+  }
+  #app[data-finish=liquid] .configView .card,
+  #app[data-finish=liquid] .configView .mode-choice,
+  #app[data-finish=liquid] .mode-choice{
+    background:
+      radial-gradient(ellipse 58% 8% at 28% 0%,var(--glass-reflect),transparent 78%),
+      radial-gradient(ellipse 48% 10% at 78% 101%,light-dark(rgb(255 255 255/.42),rgb(255 255 255/.08)),transparent 78%),
+      linear-gradient(148deg,var(--glass-milk),var(--glass-clear) 44%,light-dark(rgb(255 255 255/.035),rgb(255 255 255/.016)) 66%,light-dark(rgb(255 255 255/.15),rgb(255 255 255/.045))),
+      light-dark(rgb(255 255 255/.095),rgb(12 13 15/.33));
+  }
+
+
+  #app[data-finish=liquid] :is(#segProfile,#segPace) button:is(.on,[aria-pressed=true]){
+    color:var(--accent);font-weight:610;
+  }
+  #app[data-finish=liquid] :is(#segProfile,#segPace) button{
+    border-radius:99px;
+  }
+  #app[data-finish=liquid] :is(#segProfile,#segPace) button:is(.on,[aria-pressed=true]):not(:disabled){
+    background:
+      radial-gradient(ellipse 66% 22% at 28% 0%,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.28)),transparent 76%),
+      radial-gradient(ellipse 56% 22% at 76% 103%,light-dark(rgb(255 255 255/.68),rgb(255 255 255/.16)),transparent 78%),
+      light-dark(rgb(255 255 255/.14),rgb(255 255 255/.055));
+    box-shadow:inset 0 1px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.38)),inset 0 -1px 0 light-dark(rgb(255 255 255/.78),rgb(255 255 255/.18)),0 1px 3px light-dark(rgb(18 28 43/.22),rgb(0 0 0/.56));
+  }
+  /* Native select keeps its own chevron above the glass; the custom picker
+     provides its own icon, so only non-base-select engines need these arrows. */
+  @supports not (appearance:base-select){
+    html[data-finish=liquid] select:not(.accpick):where(.tin,.fin,#browserPreference,.history-filter select,.feedback-form select){
+      background-image:
+        linear-gradient(45deg,transparent 41%,var(--muted) 43% 63%,transparent 65%),
+        linear-gradient(-45deg,transparent 41%,var(--muted) 43% 63%,transparent 65%),
+        radial-gradient(ellipse 72% 22% at 24% 0%,light-dark(rgb(255 255 255/.68),rgb(255 255 255/.13)),transparent 78%),
+        linear-gradient(158deg,light-dark(rgb(255 255 255/.23),rgb(255 255 255/.07)),light-dark(rgb(255 255 255/.055),rgb(255 255 255/.016)) 55%,light-dark(rgb(255 255 255/.12),rgb(255 255 255/.038)));
+      background-position:right 16px center,right 12px center,center,center;
+      background-size:5px 6px,5px 6px,100% 100%,100% 100%;background-repeat:no-repeat;
+    }
+  }
+  /* Fields and the native top-layer picker share the same shallow glass. */
+  html[data-finish=liquid] :is(input.tin,input.fin,#dlgInput,textarea,select:not(.accpick)){
+    background-color:light-dark(rgb(255 255 255/.13),rgb(255 255 255/.045));
+    box-shadow:inset 0 1px 0 light-dark(rgb(255 255 255/.72),rgb(255 255 255/.17)),
+      inset 0 -1px 0 light-dark(rgb(255 255 255/.56),rgb(255 255 255/.09)),
+      inset 0 2px 5px -4px light-dark(rgb(15 25 42/.34),rgb(0 0 0/.58)),
+      0 .5px 0 light-dark(rgb(255 255 255/.48),rgb(255 255 255/.09));
+    background-image:
+      radial-gradient(ellipse 72% 18% at 24% 0%,light-dark(rgb(255 255 255/.68),rgb(255 255 255/.13)),transparent 78%),
+      radial-gradient(ellipse 58% 20% at 80% 105%,light-dark(rgb(255 255 255/.42),rgb(255 255 255/.07)),transparent 80%),
+      linear-gradient(158deg,light-dark(rgb(255 255 255/.23),rgb(255 255 255/.07)),light-dark(rgb(255 255 255/.055),rgb(255 255 255/.016)) 55%,light-dark(rgb(255 255 255/.12),rgb(255 255 255/.038)));
+    backdrop-filter:blur(16px) saturate(128%);
+  }
+  html[data-finish=liquid] select::picker(select){
+    border-color:light-dark(rgb(255 255 255/.78),rgb(255 255 255/.24));
+    background:
+      radial-gradient(ellipse 74% 18% at 24% 0%,light-dark(rgb(255 255 255/.72),rgb(255 255 255/.16)),transparent 78%),
+      radial-gradient(ellipse 68% 22% at 80% 105%,light-dark(rgb(255 255 255/.38),rgb(255 255 255/.08)),transparent 82%),
+      linear-gradient(154deg,light-dark(rgb(255 255 255/.29),rgb(255 255 255/.085)),light-dark(rgb(255 255 255/.085),rgb(255 255 255/.025)) 52%,light-dark(rgb(255 255 255/.17),rgb(255 255 255/.052))),
+      light-dark(rgb(244 245 247/.72),rgb(27 28 31/.80));
+    backdrop-filter:blur(34px) saturate(136%) brightness(1.035);
+    box-shadow:
+      inset 0 1.3px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.38)),
+      inset 0 -1.3px 0 light-dark(rgb(255 255 255/.82),rgb(255 255 255/.20)),
+      inset 0 6px 9px -7px light-dark(rgb(255 255 255/.72),rgb(255 255 255/.20)),
+      inset 0 -8px 11px -8px light-dark(rgb(20 28 43/.28),rgb(0 0 0/.62)),
+      0 .5px .7px light-dark(rgb(18 27 42/.23),rgb(0 0 0/.55)),
+      0 8px 20px -9px light-dark(rgb(18 27 42/.32),rgb(0 0 0/.68)),
+      0 26px 54px -18px light-dark(rgb(18 27 42/.34),rgb(0 0 0/.78));
+  }
+  html[data-finish=liquid] select option:enabled:is(:hover,:focus-visible),
+  html[data-finish=liquid] select:open:not(:has(option:enabled:is(:hover,:focus-visible))) option:checked:enabled{
+    background:
+      radial-gradient(ellipse 68% 28% at 24% 0%,light-dark(rgb(255 255 255/.86),rgb(255 255 255/.18)),transparent 76%),
+      linear-gradient(160deg,light-dark(rgb(255 255 255/.36),rgb(255 255 255/.095)),light-dark(rgb(255 255 255/.10),rgb(255 255 255/.032)));
+    box-shadow:
+      inset 0 1px 0 light-dark(rgb(255 255 255/.96),rgb(255 255 255/.36)),
+      inset 0 -1px 0 light-dark(rgb(255 255 255/.64),rgb(255 255 255/.16)),
+      inset 0 -3px 6px -5px light-dark(rgb(19 29 45/.34),rgb(0 0 0/.60)),
+      0 2px 5px -3px light-dark(rgb(19 29 45/.28),rgb(0 0 0/.60));
+  }
+}

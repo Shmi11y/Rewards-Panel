@@ -55,8 +55,86 @@ async function mobileRecovery() {
     }
 }
 
+async function dashboardChecks() {
+    const {readDashboard} = require('./panel/balance-browser.cjs');
+    const address = 'https://rewards.bing.com/dashboard?form=test';
+    let url = address;
+    const page = {url:()=>url, evaluate:async (fn,arg)=>fn(arg)};
+    const doc = global.document, loc = global.location, oldFetch = global.fetch;
+    try {
+        global.location = new URL(address);
+        const sample = 'Microsoft Rewards\n2,107\nTest\n金牌会员\n详细信息\n还需积分: 19 · 还需完成活动: 2\n可用积分\n2,107\n兑换\n可领取\n0';
+        const flight = value => ({textContent:'self.__next_f.push('+JSON.stringify([1,JSON.stringify({
+            header:{availablePoints:value},membership:{pointsProgress:1,pointsRemaining:2}
+        })])+')'});
+        const check = async (text, expected, scripts = [], readyState = 'complete', busy = false) => {
+            global.document = {body:{innerText:text},readyState,scripts,querySelectorAll:sel=>
+                busy && sel.includes('aria-busy') ? [{innerText:'可用积分',getClientRects:()=>[1]}] : []};
+            assert.deepEqual(await readDashboard(page), expected);
+        };
+        // Matching header and card are session evidence, not two independent balances.
+        await check(sample, {points:null});
+        const noAPI = {...page, goto:async url=>({url:()=>url,status:()=>url.endsWith('/dashboard')?200:401})};
+        const {readRewardsBalance} = require('./panel/balance-browser.cjs');
+        global.fetch=async()=>{throw new TypeError('offline')};
+        assert.deepEqual(await readRewardsBalance(noAPI),{error:'balance_pending'});
+        for (const value of [2107,840,0]){
+            global.fetch=async()=>Response.json({dashboard:{userStatus:{isRewardsUser:true,availablePoints:value}}});
+            assert.deepEqual(await readRewardsBalance(noAPI),{points:value});
+        }
+        await check(sample.replaceAll('2,107','0'), {points:null}, [flight(2107)]);
+        await check(sample.replaceAll('2,107','840'), {points:null}, [flight(840),flight(2107)]);
+        await check(sample, {points:null}, [flight(2107)], 'loading');
+        await check(sample, {points:null}, [flight(2107)], 'complete', true);
+        await check(sample, {points:null}, [flight(2107.5)]);
+        await check(sample, {points:null}, [{textContent:'{"availablePoints":2107}'}]);
+        await check(sample, {points:2107}, [flight(2107)]);
+        await check(sample.replace('金牌会员\n详细信息','金牌会员 详细信息').replace('2,107\n兑换','2,107兑换'), {points:2107}, [flight(2107)]);
+        let tick = 0;
+        assert.equal(await readDashboard({...page,evaluate:async()=>tick++}), null);
+        const calls = [];
+        const result = await require('./panel/balance-browser.cjs').readRewardsBalance({...page,
+            goto:async target=>{
+                calls.push(target);
+                if (target.endsWith('/getuserinfo')) throw new Error('net::ERR_FAILED');
+                return {url:()=>target,status:()=>200};
+            }
+        });
+        assert.deepEqual(result,{points:2107});
+        assert.equal(calls.length,2);
+        await check(sample.replaceAll('2,107','0'), {points:0}, [flight(0)]);
+        await check('1,234\nGold member\nAvailable points\n1,234\nRedeem\nPoints to claim\n0',{points:1234},[flight(1234)]);
+        for (const invalid of ['登录\n'+sample,sample.replace('金牌会员','游客'),
+                sample.replace('可用积分','今日积分'),sample.replace('2,107','3,200'),
+                sample.replaceAll('2,107','2,10'),sample.replace('可用积分\n2,107','可用积分\n—'),
+                sample+'\n可用积分\n50',sample+'\nVerify your identity']) await check(invalid,null);
+        for (url of ['https://rewards.bing.com/verify','https://other.invalid/dashboard','http://rewards.bing.com/dashboard']){
+            await check(sample,null);
+        }
+    } finally {
+        global.fetch=oldFetch;
+        if (doc===undefined) delete global.document; else global.document=doc;
+        if (loc===undefined) delete global.location; else global.location=loc;
+    }
+}
+
 async function balanceChecks() {
-    const {readRewardsBalance, readSessions} = require('./panel/balance-browser.cjs');
+    const {readRewardsBalance, readSessions, networkError, browserArgs} = require('./panel/balance-browser.cjs');
+    for (const [code, reason] of [
+        ['ERR_TUNNEL_CONNECTION_FAILED','proxy_connection'], ['407 Proxy Authentication Required','proxy_auth'],
+        ['ERR_CERT_AUTHORITY_INVALID','certificate'], ['ERR_SSL_PROTOCOL_ERROR','tls'],
+        ['ERR_TIMED_OUT','timeout']
+    ]) assert.equal(networkError(new Error(code)), reason);
+    const previous = process.env.REWARDS_BROWSER_DIRECT;
+    try {
+        process.env.REWARDS_BROWSER_DIRECT='0';
+        assert.deepEqual(browserArgs(), []);
+        process.env.REWARDS_BROWSER_DIRECT='1';
+        assert.deepEqual(browserArgs(), process.platform === 'win32' ? ['--no-proxy-server'] : []);
+    } finally {
+        if (previous == null) delete process.env.REWARDS_BROWSER_DIRECT;
+        else process.env.REWARDS_BROWSER_DIRECT=previous;
+    }
     async function read(status, data, dashboard = 200) {
         const codes = [401,dashboard,401,status];
         const page = {goto: async url => {
@@ -74,6 +152,89 @@ async function balanceChecks() {
     assert.deepEqual(await read(401,{}),{error:'needs_login'});
     assert.deepEqual(await read(503,{}),{error:'network'});
     assert.deepEqual(await read(407,{}),{error:'proxy_auth'});
+    assert.deepEqual(await read(401,{},503),{error:'network'});
+    assert.deepEqual(await read(403,{}), {error:'forbidden'});
+    assert.deepEqual(await read(401,{},403), {error:'forbidden'});
+    let limited = 0;
+    assert.deepEqual(await readRewardsBalance({goto:async url=>{
+        limited++;
+        return {url:()=>url,status:()=>429};
+    }}), {error:'rate_limited'});
+    assert.equal(limited,1);
+    const dashboard = 'https://rewards.bing.com/dashboard';
+    const {probeRewards,confirmRewards} = require('./panel/balance-browser.cjs');
+    const probe = {url:()=>dashboard,evaluate:async(fn,arg)=>fn(arg)};
+    const originalFetch = global.fetch, originalLocation = global.location;
+    try {
+        global.location = new URL(dashboard);
+        const {probeBingLogin} = require('./panel/balance-browser.cjs');
+        const bing = 'https://www.bing.com/';
+        let closed = 0;
+        const tab = {url:()=>bing, goto:async()=>({status:()=>200}),evaluate:probe.evaluate,close:async()=>closed++};
+        const context = {newPage:async()=>tab};
+        global.location = new URL(bing);
+        const validUser = {isRewardsUser:true};
+        for(const [userInfo,userStatus,expected] of [
+            [validUser,{...validUser,availablePoints:0},{points:0}],
+            [{...validUser,balance:52},validUser,{points:52}],
+            [validUser,validUser,{points:null}],
+            [validUser,{availablePoints:20},{error:'unconfirmed'}],
+            [{isRewardsUser:false},validUser,{error:'unconfirmed'}]
+        ]){
+            global.fetch=async()=>Response.json({userInfo,flyoutResult:{userStatus}});
+            assert.deepEqual(await probeBingLogin(context),expected);
+        }
+        tab.url=()=> 'https://login.live.com/proofs/check';
+        assert.deepEqual(await probeBingLogin(context),{error:'verification'});
+        assert.equal(closed,6);
+        global.location = new URL(dashboard);
+        for(const [status,error] of [[403,'forbidden'],[407,'proxy_auth'],[429,'rate_limited'],
+                [503,'network'],[401,'unconfirmed'],[200,'unconfirmed']]){
+            global.fetch=async()=>new Response('not json',{status});
+            assert.deepEqual(await probeRewards(probe),{error});
+            assert.equal(await confirmRewards(probe),null);
+        }
+        for(const [name,error] of [['TimeoutError','timeout'],['TypeError','network']]){
+            global.fetch=async()=>{throw Object.assign(new Error('private'),{name});};
+            assert.deepEqual(await probeRewards(probe),{error});
+        }
+        for(const url of ['https://rewards.bing.com/api/getuserinfo?locale=en',
+                'https://rewards.bing.com/dashboard','https://login.live.com/api/getuserinfo']){
+            global.fetch=async(_,options)=>{
+                assert.equal(options.mode,'same-origin');
+                assert.equal(options.redirect,'follow');
+                return {ok:true,redirected:true,url,json:async()=>({dashboard:{userStatus:validUser}})};
+            };
+            assert.deepEqual(await confirmRewards(probe),url.includes('?locale=')?{points:null}:null);
+        }
+        for(const userStatus of [{isRewardsUser:true,availablePoints:0},{isRewardsUser:true},{availablePoints:12}]){
+            global.fetch=async()=>Response.json({dashboard:{userStatus}});
+            assert.deepEqual(await confirmRewards(probe),userStatus.isRewardsUser?{points:userStatus.availablePoints??null}:null);
+        }
+    } finally {
+        global.fetch=originalFetch;
+        if(originalLocation===undefined) delete global.location;
+        else global.location=originalLocation;
+    }
+    const page = {
+        goto: async url => ({url:()=>url, status:()=>url===dashboard?200:401}),
+        url:()=>dashboard, evaluate:async()=>({points:0})
+    };
+    assert.deepEqual(await readRewardsBalance(page), {points:0});
+    page.evaluate=async()=>({status:401});
+    assert.deepEqual(await readRewardsBalance(page), {error:'needs_login'});
+    page.evaluate=async()=>({status:403});
+    assert.deepEqual(await readRewardsBalance(page), {error:'forbidden'});
+    page.evaluate=async()=>({error:'timeout'});
+    assert.deepEqual(await readRewardsBalance(page), {error:'timeout'});
+    page.evaluate=async()=>({points:null});
+    assert.deepEqual(await readRewardsBalance(page), {error:'balance_pending'});
+    for (const [message,reason] of [['ERR_CERT_DATE_INVALID','certificate'],['ERR_PROXY_CONNECTION_FAILED','proxy_connection']]) {
+        let calls=0;
+        const stopped=await readRewardsBalance({goto:async()=>{calls++; throw new Error(message);}});
+        assert.deepEqual(stopped,{error:reason});
+        assert.equal(calls,1);
+    }
     const valid = {flyoutResult:{userStatus:{isRewardsUser:true, availablePoints:51}}};
     const first = [];
     const direct = await readRewardsBalance({goto:async url=>({
@@ -107,6 +268,98 @@ async function balanceChecks() {
     try {
         Date.now = ()=>now;
         global.setTimeout = (fn,ms)=>{ now+=ms; queueMicrotask(fn); };
+        // A closed connection, slow retry and a sign-in redirect must not
+        // consume the entire budget before a usable dashboard can load.
+        const start=now;
+        let primaryCalls=0, snapshots=0, location='about:blank';
+        const slowPage={
+            goto:async (url,{timeout})=>{
+                location=url;
+                if(url===dashboard){
+                    if(timeout<8000) throw new Error('ERR_TIMED_OUT');
+                    now+=8000;
+                    return {url:()=>url,status:()=>200};
+                }
+                if(++primaryCalls===1){
+                    now+=2500;
+                    throw new Error('ERR_CONNECTION_CLOSED');
+                }
+                now+=Math.min(27000,timeout);
+                if(timeout<27000) throw new Error('ERR_TIMED_OUT');
+                location='https://login.live.com/sign-in';
+                return {url:()=>location,status:()=>200};
+            },
+            url:()=>location,
+            locator:()=>({first:()=>({isVisible:async()=>false})}),
+            evaluate:async(_,arg)=>arg?{error:'network'}:++snapshots<3?null:{value:2107,verified:true},
+            waitForTimeout:async ms=>{now+=ms;}
+        };
+        const delayedTrace=[];
+        assert.deepEqual(await readRewardsBalance(slowPage,delayedTrace,start+55000),{points:2107});
+        assert.ok(now-start<55000);
+        assert.equal(delayedTrace.at(-1).stage,'dashboard');
+        assert.equal(snapshots,4);
+        // A form on the first, shortened attempt is not a final rejection.
+        const redirectPage = {...slowPage,
+            goto:async url=>{
+                location=url===dashboard ? url : 'https://login.live.com/sign-in';
+                return {url:()=>location,status:()=>200};
+            },
+            locator:selector=>({first:()=>({isVisible:async()=>selector.includes('password')})})
+        };
+        assert.deepEqual(await readRewardsBalance(redirectPage), {points:2107});
+        assert.deepEqual(await readRewardsBalance({...redirectPage,goto:async()=>{
+            location='https://login.live.com/proofs/check';
+            return {url:()=>location,status:()=>200};
+        }}),{error:'verification'});
+        const webSteps=[];
+        let webClosed=0;
+        const webBrowser={newContext:async()=>({
+            newPage:async()=>({
+                goto:async(url,options)=>{
+                    webSteps.push([url,options.waitUntil]);
+                    return {url:()=>url,status:()=>200};
+                },
+                url:()=>dashboard,
+                evaluate:async()=>({value:2107,verified:true})
+            }),
+            close:async()=>{webClosed++;}
+        })};
+        const webState=JSON.stringify({cookies:[{name:'RPSSecAuth',value:'fixture'}]});
+        assert.deepEqual(await readSessions(webBrowser,[webState]),{points:2107});
+        assert.deepEqual(webSteps,[[dashboard,'commit']]);
+        assert.equal(webClosed,1);
+        const webFallback=async (status, target=dashboard)=>{
+            let calls=0;
+            const result=await readRewardsBalance({
+                goto:async url=>{
+                    calls++;
+                    return url===dashboard
+                        ? {url:()=>target,status:()=>status}
+                        : {url:()=>url,status:()=>200,headerValue:async()=>null,
+                            body:async()=>Buffer.from(JSON.stringify({dashboard:valid.flyoutResult}))};
+                }
+            },[],now+55000,true);
+            return {result,calls};
+        };
+        assert.deepEqual(await webFallback(503),{result:{points:51},calls:2});
+        assert.deepEqual(await webFallback(429),{result:{error:'rate_limited'},calls:1});
+        assert.deepEqual(await webFallback(200,'https://login.live.com/verify'),{result:{error:'verification'},calls:1});
+        let attempts=0;
+        const trace=[];
+        const recovered=await readRewardsBalance({goto:async url=>{
+            if(++attempts===1) throw new Error('tls handshake eof');
+            return {url:()=>url,status:()=>200,headerValue:async()=>null,
+                body:async()=>Buffer.from(JSON.stringify({dashboard:valid.flyoutResult}))};
+        }},trace);
+        assert.deepEqual(recovered,{points:51});
+        assert.equal(attempts,2);
+        assert.equal(trace[0].code,'TLS_HANDSHAKE_EOF');
+        attempts=0;
+        assert.deepEqual(await readRewardsBalance({goto:async()=>{
+            attempts++; throw new Error('tls handshake eof');
+        }}),{error:'tls'});
+        assert.equal(attempts,2);
         assert.deepEqual(await readSessions(browser,[state('expired'),state('slow')]),{points:51});
         assert.deepEqual(closed,['expired','slow']);
         closed.length=0;
@@ -121,6 +374,7 @@ async function balanceChecks() {
 
 async function test() {
     await mobileRecovery();
+    await dashboardChecks();
     await balanceChecks();
     console.log('Mobile connection recovery and balance fallback passed');
     const proxy = {url: 'http://localhost', port: 8888, username: 'fixture', password: 'fixture', proxyHttp: true};

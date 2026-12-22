@@ -69,3 +69,8 @@
 ## 六、Rewards 助手用户脚本
 
 `browser-assistant/Rewards-Panel-userscript.user.js` 按 GNU GPL v3 提供，许可全文见 [browser-assistant/LICENSE.txt](browser-assistant/LICENSE.txt)。脚本源码随 Windows 便携包提供。Tampermonkey 通过浏览器的官方扩展商店安装。
+
+## Panel appearance
+
+- Liquid Glass Kit, MIT, copyright 2026 Bilal Abdullah Gürşen. [Upstream](https://github.com/bilalgursen/liquid-glass/tree/bd3f6213581817b8f376e4183882c1b5e5683b1c) · [License](assets/ui/Liquid-Glass-Kit-LICENSE.txt)
+- Tide UI, MIT, copyright 2026 Tibbar. [License](assets/ui/Tide-LICENSE.txt)

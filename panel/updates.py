@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import zlib
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from http.client import HTTPException
@@ -77,9 +78,16 @@ def rollback_status(root: Path) -> dict:
     folder = root / "updates"
     try:
         with ZipFile(folder / "rollback.zip") as backup:
-            result = json.loads(backup.read("rewards-rollback.json"))
-    except (OSError, ValueError, KeyError, BadZipFile):
-        result = {}
+            meta = backup.getinfo("rewards-rollback.json")
+            if meta.file_size > 4096:
+                raise ValueError("Invalid recovery metadata")
+            result = json.loads(backup.read(meta))
+            if not isinstance(result, dict) or not all(
+                    isinstance(result.get(k), str) and RELEASE_VERSION.fullmatch(result[k]) for k in ("from", "to")):
+                raise ValueError("Invalid recovery version")
+            result = {k: result[k] for k in ("from", "to")}
+    except (OSError, ValueError, KeyError, RuntimeError, BadZipFile, EOFError, zlib.error):
+        result = {"invalid": True} if (folder / "rollback.zip").is_file() else {}
     log = folder / "upgrade-history.txt"
     try:
         with log.open("rb") as stream:
@@ -256,14 +264,38 @@ class UpdateDownloads:
     def check(self, current: str | None) -> dict:
         result, asset = check(current)
         with self._lock:
-            self._asset = asset
+            if result.get("ok"):
+                self._asset = asset
+                if self._state["state"] == "ready" and asset != self._verified:
+                    self._state = {"state": "idle"}
+                    self._saved = self._verified = None
+            if asset:
+                result["cached"] = self._archive(asset).is_file()
         return result
+
+    def _archive(self, asset: Asset) -> Path:
+        return self.folder / f"RewardsPanel-{asset.tag}-windows-x64-lite.zip"
+
+    def _cached(self, target: Path, asset: Asset) -> bool:
+        if not target.is_file() or target.is_symlink():
+            return False
+        size = target.stat().st_size
+        if not 0 < size <= MAX_BYTES or (asset.size and size != asset.size):
+            return False
+        with self._lock:
+            self._state.update(state="verifying", received=size)
+        with target.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == asset.sha256
 
     def status(self) -> dict:
         with self._lock:
             result = dict(self._state)
             try:
-                result["installResult"] = json.loads((self.folder / "install-result.json").read_text(encoding="utf-8"))
+                receipt = json.loads((self.folder / "install-result.json").read_text(encoding="utf-8"))
+                if isinstance(receipt, dict) and self._state["state"] != "installing":
+                    if receipt.get("pending"):
+                        receipt = {"ok": False, "msg": "上次更新没有写入完成记录。请核对当前版本，重新检查更新或查看「更新历史与恢复点」。"}
+                    result["installResult"] = receipt
             except (OSError, ValueError):
                 pass
             return result
@@ -286,10 +318,36 @@ class UpdateDownloads:
         return {"ok": True}
 
     def _download(self, asset: Asset) -> None:
-        temporary = None
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
-            target = self.folder / f"RewardsPanel-{asset.tag}-windows-x64-lite.zip"
+            target = self._archive(asset)
+            cached = self._cached(target, asset)
+            if not cached:
+                with self._lock:
+                    self._state.update(state="downloading", received=0)
+                self._fetch_archive(asset, target)
+            recovery = None
+            recovery_error = None
+            if self.root is not None and (self.root / "Rewards.exe").is_file():
+                try:
+                    with self._lock:
+                        self._state.update(preparingRollback=True)
+                    recovery = str(prepare_rollback(self.root, target, asset.tag))
+                except (OSError, ValueError, BadZipFile, RuntimeError) as error:
+                    recovery_error = str(error)
+            with self._lock:
+                self._saved = target
+                self._verified = asset
+                self._state.update(state="ready", path=str(target), rollback=recovery, rollbackError=recovery_error,
+                                   preparingRollback=False, cached=cached)
+        except (OSError, HTTPException, ValueError, BadZipFile, RuntimeError, EOFError, zlib.error) as error:
+            message = str(error) if isinstance(error, ValueError) else "无法下载或保存更新包，请检查网络与磁盘空间"
+            with self._lock:
+                self._state.update(state="failed", msg=message)
+
+    def _fetch_archive(self, asset: Asset, target: Path) -> None:
+        temporary = None
+        try:
             checksum = hashlib.sha256()
             received = 0
             with (_get(asset.url) as response,
@@ -319,21 +377,6 @@ class UpdateDownloads:
             if received == 0 or checksum.hexdigest() != asset.sha256:
                 raise ValueError("SHA-256 校验失败，请重试")
             temporary.replace(target)
-            recovery = None
-            recovery_error = None
-            if self.root is not None and (self.root / "Rewards.exe").is_file():
-                try:
-                    recovery = str(prepare_rollback(self.root, target, asset.tag))
-                except (OSError, ValueError, BadZipFile) as error:
-                    recovery_error = str(error)
-            with self._lock:
-                self._saved = target
-                self._verified = asset
-                self._state.update(state="ready", path=str(target), rollback=recovery, rollbackError=recovery_error)
-        except (OSError, HTTPException, ValueError) as error:
-            message = str(error) if isinstance(error, ValueError) else "无法下载或保存更新包，请检查网络与磁盘空间"
-            with self._lock:
-                self._state.update(state="failed", msg=message)
         finally:
             if temporary is not None:
                 try:
@@ -356,9 +399,20 @@ class UpdateDownloads:
                     or not (root / "runtime/python/python.exe").is_file()):
                 return {"ok": False, "msg": "一键更新仅适用于 Windows 便携版"}
             work = None
+            receipt = self.folder / "install-result.json"
+            marked_pending = False
             try:
                 if (self.folder.lstat().st_file_attributes & 0x400) != 0:
                     raise OSError("更新目录是链接或联接")
+                if self._asset != self._verified:
+                    return {"ok": False, "msg": "发布信息已变化，请重新检查更新并选择新版"}
+                if not self._saved.is_file() or not Path(self._state["rollback"]).is_file():
+                    self._state.update(state="failed", msg="更新包或恢复点缺失，请重新检查更新并重试。")
+                    return {"ok": False, "msg": self._state["msg"]}
+                with ZipFile(self._saved) as archive:
+                    required = sum(entry.file_size for entry in archive.infolist()) + self._saved.stat().st_size
+                if shutil.disk_usage(self.folder).free < required + 64 * 1024 * 1024:
+                    return {"ok": False, "msg": "磁盘空间不足，请腾出空间后重试。当前版本仍可继续使用。"}
                 work = Path(tempfile.mkdtemp(prefix="install-", dir=self.folder))
                 runtime = root / "runtime/python"
                 for file in runtime.iterdir():
@@ -366,15 +420,26 @@ class UpdateDownloads:
                         shutil.copy2(file, work / file.name)
                 for name in ("updates.py", "update_install.py"):
                     shutil.copy2(Path(__file__).with_name(name), work / name)
-                (self.folder / "install-result.json").unlink(missing_ok=True)
+                pending = work / "pending.json"
+                pending.write_text(json.dumps({"pending": True, "tag": self._verified.tag}), encoding="utf-8")
+                pending.replace(receipt)
+                marked_pending = True
                 subprocess.Popen(
                     [str(work / "python.exe"), str(work / "update_install.py"), str(root),
                      str(self._saved), self._verified.tag, self._verified.sha256, str(os.getpid())],
                     cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
                 )
+            except (BadZipFile, EOFError, zlib.error):
+                self._state.update(state="failed", msg="更新包损坏，请重新下载。")
+                return {"ok": False, "msg": self._state["msg"]}
             except OSError as error:
                 if work is not None:
+                    if marked_pending:
+                        try:
+                            receipt.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                     shutil.rmtree(work, ignore_errors=True)
                 return {"ok": False, "msg": f"无法启动自动更新：{error}"}
             self._state["state"] = "installing"

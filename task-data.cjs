@@ -41,6 +41,10 @@ if (isMainThread) {
                 throw new Error('单账号任务的账号列表与所选账号不一致，已取消运行');
             }
             const expected = JSON.parse(process.env.REWARDS_SELECTED_ACCOUNTS || 'null');
+            const enabled = JSON.parse(process.env.REWARDS_EXPECTED_ACCOUNTS || 'null');
+            if (!expected && enabled && JSON.stringify([...actual].sort()) !== JSON.stringify(enabled.sort())) {
+                throw new Error('任务账号与当前账号配置不一致，请在面板中重新保存账号设置');
+            }
             if (expected && JSON.stringify(actual) !== JSON.stringify(expected)) {
                 throw new Error('任务账号列表与所选账号不一致，已取消运行');
             }

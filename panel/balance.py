@@ -26,14 +26,18 @@ MESSAGES = {
     "start": "无法启动余额同步，请稍后重试",
     "unknown": "余额查询未完成，请稍后重试",
     "timeout": TIMEOUT_MESSAGE,
-    "network": "网络或微软服务暂不可用，请稍后重试",
+    "network": "网络或微软服务暂不可用，若使用 TUN 请检查分流和 DNS 后重试",
+    "forbidden": "访问被拒绝（403），请检查 Rewards 网页及代理或 TUN 分流设置",
+    "rate_limited": "请求过于频繁（429），请稍后再试",
     "proxy_auth": "代理要求身份验证，请检查代理设置后重试",
     "proxy_connection": "无法通过代理连接微软，请检查系统代理或代理客户端",
+    "tls": "TLS 握手中断，请检查网络或代理线路后重试",
     "certificate": "无法验证连接的证书，请检查系统时间或联系网络管理员",
     "browser": "无法启动余额查询浏览器，请检查浏览器设置或安装备用 Chromium",
     "session": "无法读取登录会话，请重新登录",
     "storage": "余额同步结果无法保存，请检查数据目录",
     "verification": "微软要求完成验证，请在微软 Rewards 页面检查",
+    "balance_pending": "登录已确认，网页积分尚未核实。已保留原记录，请稍后再同步",
     "no_balance": "微软未返回可确认的余额，请在微软 Rewards 页面检查",
 }
 
@@ -43,6 +47,10 @@ NETWORK_CODES = {
     "ERR_CONNECTION_TIMED_OUT", "ERR_TIMED_OUT", "ERR_NAME_NOT_RESOLVED", "ERR_INTERNET_DISCONNECTED",
     "ERR_CONNECTION_CLOSED", "ERR_CONNECTION_REFUSED", "ERR_SSL_PROTOCOL_ERROR",
     "ERR_CERT_AUTHORITY_INVALID", "ERR_CERT_DATE_INVALID", "ECONNRESET", "ETIMEDOUT",
+    "ERR_PROXY_AUTH_REQUESTED", "ERR_PROXY_AUTH_UNSUPPORTED", "ERR_NO_SUPPORTED_PROXIES",
+    "ERR_SOCKS_CONNECTION_FAILED", "ERR_SOCKS_CONNECTION_HOST_UNREACHABLE",
+    "ERR_PROXY_CERTIFICATE_INVALID", "ERR_CERT_COMMON_NAME_INVALID", "ERR_SSL_VERSION_OR_CIPHER_MISMATCH",
+    "ERR_PROXY_UNABLE_TO_CONNECT_TO_DESTINATION", "ERR_INVALID_AUTH_CREDENTIALS", "TLS_HANDSHAKE_EOF",
 }
 
 
@@ -112,6 +120,25 @@ def last_failure(data: Path) -> str | None:
     return None
 
 
+def mark_rejected(data: Path, email: str, started: float) -> None:
+    # A newer sign-in must supersede any in-flight rejection.
+    with closing(sqlite3.connect(data / "balances.sqlite3", timeout=.3)) as conn, conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS rejected_sessions (email TEXT PRIMARY KEY, started REAL)")
+        conn.execute("INSERT OR REPLACE INTO rejected_sessions VALUES (?, ?)", (email.casefold(), started))
+
+
+def rejected_sessions(data: Path) -> dict:
+    db = data / "balances.sqlite3"
+    if not db.is_file():
+        return {}
+    try:
+        with closing(sqlite3.connect(db, timeout=.3)) as conn:
+            return {email: started * 1000 for email, started in conn.execute(
+                "SELECT email, started FROM rejected_sessions") if isinstance(started, (float, int))}
+    except sqlite3.Error:
+        return {}  # Older databases have no rejection records.
+
+
 def recent(data: Path) -> dict:
     database = data / "balances.sqlite3"
     if not database.is_file():
@@ -130,9 +157,28 @@ def save(data: Path, email: str, points: int, at: float, source: str) -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS balances (
             email TEXT PRIMARY KEY, points INTEGER NOT NULL, at REAL NOT NULL, source TEXT NOT NULL
         )""")
+        if source == "online" and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rejected_sessions'").fetchone():
+            conn.execute("DELETE FROM rejected_sessions WHERE email=? AND started<=?", (email.casefold(), at))
         conn.execute("""INSERT INTO balances VALUES (?, ?, ?, ?)
             ON CONFLICT(email) DO UPDATE SET points=excluded.points, at=excluded.at, source=excluded.source
             WHERE excluded.at >= balances.at""", (email.casefold(), points, at, source))
+
+
+def browser_env(data: Path, browser_root: Path) -> dict:
+    """Use the explicit browser preference only for the isolated child process."""
+    env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(browser_root), REWARDS_BROWSER_DIRECT="0")
+    if os.name == "nt":
+        try:
+            prefs = json.loads((data / "prefs.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            prefs = {}
+        if isinstance(prefs, dict) and prefs.get("browserDirect") is True:
+            env["REWARDS_BROWSER_DIRECT"] = "1"
+            for key in list(env):
+                if key.lower() in {"http_proxy", "https_proxy", "all_proxy"}:
+                    del env[key]
+    return env
 
 
 def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) -> int:
@@ -156,7 +202,7 @@ def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) ->
         raise SyncError("component")
     paths = run_history.windows_browser_paths() if os.name == "nt" else {}
     channel = run_history.engine_browser_channel(data, paths)
-    env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(browser_root)}
+    env = browser_env(data, browser_root)
     try:
         # On Windows, a child keeping an output pipe open can block timeout cleanup.
         with TemporaryFile(mode="w+b") as output:
@@ -168,6 +214,8 @@ def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) ->
             raw = output.read(4096) if result.returncode == 0 else b""
     except subprocess.TimeoutExpired:
         raise SyncError("timeout") from None
+    except OSError:
+        raise SyncError("start") from None
     try:
         reply = json.loads(raw.decode("utf-8"))
     except ValueError:

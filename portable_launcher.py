@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import time
+import uuid
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 import winreg
@@ -24,6 +27,7 @@ CABINET_SIZE = 437_849_994
 RUNTIME_KEY = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 WEBVIEW_SETUP_FAILED = 10
 CHROMIUM_SETUP_FAILED = 11
+DESKTOP_START_FAILED = 12
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 DOWNLOAD_STARTED = re.compile(r"^Downloading (.+?)\s+from https?://")
 DOWNLOAD_PERCENT = re.compile(r"^\|.*\|\s*(\d{1,3})%\s+of\b")
@@ -106,6 +110,13 @@ def browser_component(title: str) -> str:
 
 
 def install_chromium(node: Path, cli: Path, env: dict[str, str]) -> None:
+    # The embedded Python ._pth excludes the script directory.
+    root = node.parent.parent
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from panel.browser_download import installed_browser, repair_markers
+
+    repair_markers(root)
     command = [str(node), str(cli), "install", "chromium"]
     with subprocess.Popen(
         command,
@@ -139,6 +150,24 @@ def install_chromium(node: Path, cli: Path, env: dict[str, str]) -> None:
         returncode = process.wait()
     if returncode:
         raise subprocess.CalledProcessError(returncode, command)
+    if not installed_browser(root, headless=False):
+        raise OSError("未找到与当前版本匹配的完整 Chromium，请重试下载")
+
+
+def wait_for_desktop(process, ready, timeout=35) -> int:
+    import win32event
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if win32event.WaitForSingleObject(ready, 120) == win32event.WAIT_OBJECT_0:
+            return 0
+        code = process.poll()
+        if code is not None:
+            if code == 0:  # A second launch may have focused the existing panel.
+                return 0
+            print(f"桌面进程提前退出（{code}），请查看 logs/desktop-startup.log", flush=True)
+            return DESKTOP_START_FAILED
+    print("等待面板就绪超时，原进程可能仍在启动。", flush=True)
+    return DESKTOP_START_FAILED
 
 
 def launch(root: Path, *, interactive: bool = False, use_chromium: bool = False) -> int:
@@ -180,17 +209,18 @@ def launch(root: Path, *, interactive: bool = False, use_chromium: bool = False)
     print("STATUS 正在打开 Rewards 面板…", flush=True)
     log_directory = root / "logs"
     log_directory.mkdir(exist_ok=True)
-    with (log_directory / "desktop-startup.log").open("ab") as log:
-        subprocess.Popen(
-            [str(pythonw), "-X", "utf8", str(desktop)],
-            cwd=root,
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
-
-
-    return 0
+    import win32event
+    env["REWARDS_START_EVENT"] = "RewardsStartup-" + uuid.uuid4().hex
+    ready = win32event.CreateEvent(None, True, False, env["REWARDS_START_EVENT"])
+    try:
+        with (log_directory / "desktop-startup.log").open("ab") as log:
+            process = subprocess.Popen(
+                [str(pythonw), "-X", "utf8", str(desktop)],
+                cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            )
+        return wait_for_desktop(process, ready)
+    finally:
+        ready.Close()
 
 
 if __name__ == "__main__":
