@@ -43,6 +43,7 @@ jobs:
             docs/account-add.png docs/account-edit.png docs/account-remove.png docs/accounts-bulk.png docs/accounts.png \
             docs/detail.png docs/diagnostics.png docs/general.png docs/home-account-health.png docs/home-compact.png \
             docs/home-dark.png docs/home-minimal.png docs/home-overview.png docs/home-schedule-pause.png docs/home-schedule-recovery.png \
+            docs/liquid-overview.png docs/liquid-settings.png \
             docs/logs.png docs/mode-automatic.png docs/mode-manual.png docs/mode-userscript-assistant.png docs/mode-userscript.png \
             docs/notification-run.png docs/run-troubleshoot.png docs/runs.png docs/schedule.png docs/script-install-guide.png \
             docs/settings-runtime.png docs/settings.png docs/startup-error.jpg docs/startup-progress.jpg docs/tray-menu.jpg \
