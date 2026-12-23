@@ -35,11 +35,15 @@ jobs:
         shell: bash
         run: |
           bash install-linux.sh --with-deps
+          release_notes="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ ! -s "$release_notes" ]; then
+            release_notes='docs/releases/v1.0.0.md'
+          fi
           tar --exclude='app/.git' --exclude='__pycache__' --exclude='assets/ui/silver-*.webp' \
             -czf RewardsPanel-linux-x64.tar.gz \
             VERSION LICENSE THIRD-PARTY-NOTICES.md README.md \
             Dockerfile compose.yaml .dockerignore \
-            docs/DEVELOPMENT.md docs/releases/v1.0.0.md \
+            docs/DEVELOPMENT.md "$release_notes" \
             docs/account-add.png docs/account-edit.png docs/account-remove.png docs/accounts-bulk.png docs/accounts.png \
             docs/detail.png docs/diagnostics.png docs/general.png docs/home-account-health.png docs/home-compact.png \
             docs/home-dark.png docs/home-minimal.png docs/home-overview.png docs/home-schedule-pause.png docs/home-schedule-recovery.png \
