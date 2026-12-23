@@ -15,8 +15,8 @@ BING_HOME = "https://www.bing.com/"
 BROWSERS = ("msedge", "chrome", "chromium")
 TICKET_SECONDS = 120
 HEARTBEAT_SECONDS = 180
-SCRIPT_VERSION = "1.2.3"
-RUN_PROTOCOL_VERSIONS = ("1.2.0", "1.2.1", "1.2.2", SCRIPT_VERSION)
+SCRIPT_VERSION = "1.2.4"
+RUN_PROTOCOL_VERSIONS = ("1.2.0", "1.2.1", "1.2.2", "1.2.3", SCRIPT_VERSION)
 CHECK_SECONDS = 20
 HOLD_REASONS = {
     "needs_login": "微软登录已失效或尚未登录",

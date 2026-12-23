@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Rewards 每日任务助手
 // @namespace    brh.daily.tasks
-// @version      1.2.3
+// @version      1.2.4
 // @description  自动完成 Bing Rewards 每日搜索与每日活动：热搜与联想词双词源、高斯随机间隔、分组休息、拟人浏览、积分监控、风控自动暂停、跨天重置、多标签页锁、可视化控制台。
 // @match        *://www.bing.com/*
 // @match        *://cn.bing.com/*
@@ -33,7 +33,7 @@
 (function () {
     'use strict';
     const PANEL_BRIDGE = null;
-    const SCRIPT_VERSION = '1.2.3';
+    const SCRIPT_VERSION = '1.2.4';
 
     /* ============================================================
      * 0. 基础工具
@@ -234,9 +234,14 @@
         } catch { return null; }
     }
 
+    // A reserved word is still waiting for its countdown, not a completed search.
+    function sentCount(st) {
+        return Math.max(0, st.count - Number(!!st.pendingSearch));
+    }
+
     function panelProgress(st) {
         return {
-            count: Math.max(0, st.count - (st.runStartCount ?? st.count) - Number(!!st.pendingSearch)),
+            count: Math.max(0, sentCount(st) - (st.runStartCount ?? st.count)),
             target: st.runTarget,
             phase: st.phase,
             points: st.pointsNow == null || st.runStartPoints == null ? null : st.pointsNow - st.runStartPoints,
@@ -282,13 +287,17 @@
     }
 
     let claiming = false;
+    let stopGeneration = 0;
     async function prepareRun(trigger, intent, ticket = null) {
-        if (!PANEL_BRIDGE) return !(await checkStart());
         if (claiming) return false;
+        const generation = stopGeneration;
         claiming = true;
         try {
+            render();
+            if (!PANEL_BRIDGE) return !(await checkStart()) && generation === stopGeneration;
             // A user's pause must be delivered before the same run can be resumed.
             await flushPanelResult();
+            if (generation !== stopGeneration) return false;
             if (canGM && store.get('pendingPanelResult', null)) {
                 setStatus('上次任务结果尚未送达，请检查桌面面板连接后重试');
                 render();
@@ -297,12 +306,21 @@
             const st = loadState();
             const resumeId = trigger === 'resume' ? st.panelRun : null;
             if (!resumeId) {
-                st.runStartCount = st.count - Number(!!st.pendingSearch);
+                st.runStartCount = sentCount(st);
                 st.runStartPoints = st.pointsNow;
                 st.runTarget = intent === 'activity' ? 0 : Math.max(0, cfg.target - st.runStartCount);
             }
             const progress = { ...panelProgress(st), phase: intent === 'activity' ? 'activity' : 'search' };
             const result = await panelRequest('claim', { trigger, intent, ticket, runId: resumeId, progress });
+            if (generation !== stopGeneration) {
+                // The panel may already have granted a lease. Settle only that lease,
+                // without writing the stale state back over the user's stop.
+                if (result?.started && !result.simulation) {
+                    await reportRun('finish', { status: 'stopped', reason: '启动期间已停止' },
+                        { ...st, panelRun: result.runId, panelLease: result.lease, panelTab: tabId() });
+                }
+                return false;
+            }
             if (!result?.started) {
                 if (trigger !== 'page') {
                     setStatus(result?.msg || '未能开始，请检查桌面面板连接、账号暂停和任务状态');
@@ -320,6 +338,7 @@
             st.panelTab = tabId();
             saveState(st);
             const problem = await checkStart();
+            if (generation !== stopGeneration) return false;
             if (problem) {
                 // holdRun clears this lease after queuing a hold. An older local
                 // hold must not suppress the failure of a new login check.
@@ -333,6 +352,7 @@
             return true;
         } finally {
             claiming = false;
+            render();
         }
     }
 
@@ -407,7 +427,18 @@
     function loadState() {
         const st = store.get('state', null);
         const d = todayStr();
-        if (!st || typeof st !== 'object' || st.date !== d) {
+        // Keep the original date, counters and lease together until the active
+        // run settles. A second tab rendering at midnight must not erase them.
+        let continuing = false;
+        if (st && st.date !== d && (st.running || st.phase === 'activity' || st.panelRun)) {
+            const lock = store.get('lock', null);
+            // A closed tab cannot renew its lock. Give a foreign owner the same
+            // grace period as the desktop heartbeat before rolling the day over.
+            const recentlyAlive = lock && (!st.panelTab || st.panelTab === lock.id)
+                && Date.now() - lock.ts < 180000;
+            continuing = ownsPanelRun(st) || recentlyAlive;
+        }
+        if (!st || typeof st !== 'object' || (st.date !== d && !continuing)) {
             const fresh = blankState(d);
             // 跨天：保留日志尾巴便于排查
             if (st && Array.isArray(st.logs)) fresh.logs = st.logs.slice(-10);
@@ -506,8 +537,10 @@
             const j = rand(0, i);
             [pool[i], pool[j]] = [pool[j], pool[i]];
         }
-        st.pool = pool;
-        saveState(st);
+        // Fetches can finish after Stop. Never restore an old running flag.
+        const current = loadState();
+        current.pool = pool;
+        saveState(current);
         log(`词库已补充：可用 ${pool.length} 条`);
         return pool;
     }
@@ -647,7 +680,9 @@
     }
 
     async function checkStart() {
+        const generation = stopGeneration;
         const state = await panelRequest('status');
+        if (generation !== stopGeneration) return '已停止';
         const held = store.get('hold', '');
         if ((PANEL_BRIDGE && !state?.active) || state?.hold || (held && !state?.active)) {
             const message = '已暂停，请先在微软官网确认账号状态，再恢复脚本';
@@ -656,6 +691,7 @@
             return message;
         }
         const reason = await checkMicrosoftSession();
+        if (generation !== stopGeneration) return '已停止';
         if (HOLD_TEXT[reason]) {
             await holdRun(reason);
             return HOLD_TEXT[reason];
@@ -747,6 +783,7 @@
     async function pageCycle() {
         if (cycleRunning) return;
         const st0 = loadState();
+        const generation = stopGeneration;
         if (!st0.running || st0.paused || (st0.panelRun && !ownsPanelRun(st0))) { render(); return; }
         if (!isOwnerTab()) { setStatus('另一标签页正在运行'); render(); return; }
         cycleRunning = true;
@@ -760,6 +797,7 @@
             }
 
             await humanBrowse();
+            if (generation !== stopGeneration) return;
 
             const miss = true;
             const noPoint = updatePoints(miss);
@@ -775,6 +813,7 @@
             if (st.count >= cfg.target) { await finishSearch(); return; }
 
             const word = await pickWord();
+            if (generation !== stopGeneration) return;
             let waitMs = computeGapMs(st.count);
             let extra = 0;
             if (st.count > 0 && st.count % cfg.groupSize === 0) {
@@ -799,9 +838,11 @@
             render();
 
             const ok = await waitCountdown(st.nextAt);
+            if (generation !== stopGeneration) return;
             if (!ok) {
                 // 等待期间被暂停/停止：回滚这一次计数，避免恢复后重复计次
                 const rb = loadState();
+                if (!rb.pendingSearch || rb.currentWord !== word || rb.date !== st.date) return;
                 rb.count = Math.max(0, rb.count - 1);
                 rb.pendingSearch = false;
                 const idx = rb.usedWords.lastIndexOf(word);
@@ -849,7 +890,9 @@
 
         if (isSearchPage()) { pageCycle(); return; }
 
+        const generation = stopGeneration;
         const word = await pickWord();
+        if (generation !== stopGeneration) return;
         const st2 = loadState();
         if (!st2.running || st2.paused || st2.date !== st.date || !isOwnerTab()) return;
         const reason = detectRisk();
@@ -866,7 +909,8 @@
 
     function pauseRun(reason, status = 'script_paused') {
         const st = loadState();
-        if ((st.running || st.phase === 'activity') && !isOwnerTab()) return;
+        if (!st.running && st.phase !== 'activity' && !st.panelRun && status !== null) return;
+        if (!isOwnerTab() || (st.panelRun && !ownsPanelRun(st))) return;
         st.paused = true;
         st.status = reason || '已暂停';
         saveState(st);
@@ -905,7 +949,7 @@
 
     async function startActivities() {
         const st = loadState();
-        if (st.running || st.phase === 'activity' || claiming || !acquireLock()) return;
+        if (st.running || st.paused || st.phase === 'activity' || claiming || !acquireLock()) return;
         if (!await prepareRun('manual', 'activity')) {
             releaseLock();
             return;
@@ -920,7 +964,10 @@
 
     function stopRun() {
         const st = loadState();
-        if ((st.running || st.phase === 'activity') && !isOwnerTab()) return;
+        if (!isOwnerTab() || (st.panelRun && !ownsPanelRun(st) && !claiming)) return;
+        stopGeneration++;
+        st.count = sentCount(st);
+        st.pendingSearch = false;
         st.running = false;
         st.paused = false;
         st.phase = 'idle';
@@ -987,8 +1034,10 @@
     }
 
     function cardDone(card) {
-        const txt = ((card.getAttribute('aria-label') || '') + ' ' + (card.className || '') + ' ' + (card.innerText || '')).toLowerCase();
-        return /complete|completed|已完成|已领取|done/.test(txt);
+        const text = [card.getAttribute('aria-label'), card.className, card.innerText]
+            .filter(Boolean).join(' ').replace(/[-_]+/g, ' ');
+        if (/\b(?:incomplete|uncompleted|undone|not\s+(?:yet\s+)?(?:complete[d]?|done))\b|未完成|未领取/i.test(text)) return false;
+        return /\b(?:completed?|done)\b|已完成|已领取/i.test(text);
     }
 
     function cardLink(card) {
@@ -1013,117 +1062,178 @@
     }
 
     async function doActivities() {
-        let st = loadState();
-        if (st.actsDate !== todayStr()) { st.actsDate = todayStr(); st.actsKeys = []; saveState(st); }
+        const st = loadState();
+        if (st.actsDate !== st.date) { st.actsDate = st.date; st.actsKeys = []; saveState(st); }
         setStatus('正在扫描每日活动…');
         render();
 
-        const cards = await waitFor(() => { const c = activityCards(); return c.length ? c : null; }, 15000, 800);
-        if (!cards || !cards.length) {
-            setStatus('未找到活动卡片（可能已全部完成）');
-            render();
-            return 0;
+        const generation = stopGeneration;
+        const active = () => {
+            const current = loadState();
+            return generation === stopGeneration && current.phase === 'activity'
+                && !current.paused && isOwnerTab() && current.panelLease === st.panelLease;
+        };
+        const cards = await waitFor(() => {
+            if (!active()) return [];
+            const found = activityCards();
+            return found.some(c => cardDone(c) || cardLink(c)) ? found : null;
+        }, 15000, 800);
+        if (!active()) return null;
+        if (!cards?.length) {
+            return { status: 'interrupted', reason: '未能读取活动卡片，请检查页面加载后重试' };
         }
 
         const todo = [];
-        cards.forEach((c) => {
-            if (cardDone(c)) return;
+        let unknown = 0;
+        for (const c of cards) {
+            if (cardDone(c)) continue;
             const href = cardLink(c);
-            if (!href) return;
-            if (todo.some((x) => x.href === href)) return;
-            if (st.actsKeys.includes(href)) return;
+            if (!href) { unknown++; continue; }
+            if (todo.some(item => item.href === href) || st.actsKeys.includes(href)) continue;
             todo.push({ href, text: (c.innerText || '').replace(/\s+/g, ' ').slice(0, 30) });
-        });
-
-        const list = todo.slice(0, cfg.maxActivities);
-        log(`发现 ${todo.length} 个待做活动，本次打开 ${list.length} 个`);
-
-        for (let i = 0; i < list.length; i++) {
-            const current = loadState();
-            if (current.paused || current.phase !== 'activity' || !isOwnerTab()) return i;
-            const reason = detectRisk();
-            if (reason) { await holdRun(reason); return i; }
-            const item = list[i];
-            setStatus(`打开活动 ${i + 1}/${list.length}：${item.text}`);
-            render();
-            try {
-                const url = item.href + (item.href.includes('#') ? '' : '#br_act=1');
-                if (typeof GM_openInTab === 'function') {
-                    GM_openInTab(url, { active: false, insert: true, setParent: true });
-                } else {
-                    window.open(url, '_blank');
-                }
-            } catch (e) { /* ignore */ }
-            st = loadState();
-            st.actsKeys.push(item.href);
-            saveState(st);
-            await sleep(rand(3500, 8000));
         }
 
-        setStatus(`已打开 ${list.length} 个活动`);
-        render();
-        if (list.length && cfg.notify) notify('Rewards', `已打开 ${list.length} 个每日活动，答题类需手动完成`);
-        return list.length;
+        const list = todo.slice(0, cfg.maxActivities);
+        log('发现 ' + todo.length + ' 个待打开活动，本次尝试 ' + list.length + ' 个');
+        let opened = 0;
+        for (const [i, item] of list.entries()) {
+            if (!active()) return null;
+            const reason = detectRisk();
+            if (reason) { await holdRun(reason); return null; }
+            setStatus('打开活动 ' + (i + 1) + '/' + list.length + '：' + item.text);
+            render();
+            let tab;
+            try {
+                const url = item.href + '#br_act=1';
+                tab = typeof GM_openInTab === 'function'
+                    ? GM_openInTab(url, { active: false, insert: true, setParent: true })
+                    : window.open(url, '_blank');
+            } catch { /* Keep failed links eligible for a manual retry. */ }
+            if (!tab) continue;
+            const current = loadState();
+            current.actsKeys.push(item.href);
+            saveState(current);
+            opened++;
+            await sleep(rand(3500, 8000));
+        }
+        if (!active()) return null;
+        if (opened < list.length) {
+            return { status: 'failed', reason: '已打开 ' + opened + ' 个，' + (list.length - opened) + ' 个打开失败，请检查弹窗权限后重试' };
+        }
+        if (unknown) return { status: 'interrupted', reason: '部分活动无法识别，请在 Rewards 页面确认' };
+        const reason = opened ? '已打开 ' + opened + ' 个活动，请在网页确认完成情况'
+            : cards.every(cardDone) ? '当前可见活动均已完成' : '没有新的活动可打开，请在网页确认完成情况';
+        return { status: 'success', reason };
     }
 
     /* ============================================================
      * 12. 控制台 UI
      * ============================================================ */
     const CSS = `
-#brh-panel{position:fixed;right:18px;bottom:18px;width:298px;z-index:2147483000;
- font:12px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#e9edf3;
- background:rgba(22,25,31,.94);backdrop-filter:blur(16px) saturate(1.2);
- border:1px solid rgba(255,255,255,.09);border-radius:14px;
- box-shadow:0 14px 40px rgba(0,0,0,.5);overflow:hidden;user-select:none}
+#brh-panel{position:fixed;right:24px;bottom:24px;width:360px;z-index:2147483000;
+ font:14px/1.45 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#102957;
+ background:linear-gradient(145deg,rgba(245,250,255,.88),rgba(194,221,249,.78));
+ backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);
+ border:1px solid rgba(255,255,255,.82);border-radius:28px;
+ box-shadow:0 18px 48px rgba(22,75,139,.26),inset 0 1px rgba(255,255,255,.72);
+ overflow:hidden;user-select:none;color-scheme:light;transition:width .2s ease,height .2s ease,border-radius .2s ease,box-shadow .2s ease}
+#brh-panel[data-theme="dark"]{color:#f8fbff;background:linear-gradient(145deg,rgba(21,66,132,.91),rgba(10,39,91,.91));
+ border-color:rgba(188,226,255,.32);box-shadow:0 18px 48px rgba(0,16,54,.52),inset 0 1px rgba(255,255,255,.22);color-scheme:dark}
 #brh-panel *{box-sizing:border-box}
-#brh-panel.fold .brh-body{display:none}
-#brh-panel .brh-head{display:flex;align-items:center;gap:7px;padding:9px 11px;cursor:move;
- background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02))}
-#brh-panel .brh-title{font-weight:600;font-size:12px;letter-spacing:.3px}
-#brh-panel .brh-dot{width:7px;height:7px;border-radius:50%;background:#6b7280;flex:0 0 auto}
-#brh-panel.run .brh-dot{background:#3bd47f;box-shadow:0 0 8px #3bd47f}
-#brh-panel.pause .brh-dot{background:#f5b13d;box-shadow:0 0 8px #f5b13d}
-#brh-panel.err .brh-dot{background:#f2555a;box-shadow:0 0 8px #f2555a}
+#brh-panel button{font:inherit;color:inherit}
+#brh-panel .brh-head{display:flex;align-items:center;gap:10px;padding:18px 18px 13px}
+#brh-panel .brh-drag{width:42px;height:42px;flex:0 0 42px;border:0;border-radius:13px;
+ display:grid;place-items:center;background:linear-gradient(145deg,#4fc3ff,#0874ef);color:#fff;font-size:28px;font-weight:800;
+ letter-spacing:-2px;line-height:1;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;
+ box-shadow:0 7px 16px rgba(0,119,255,.3),inset 0 1px rgba(255,255,255,.55)}
+#brh-panel .brh-drag.dragging{cursor:grabbing}
+#brh-panel .brh-drag:focus-visible,#brh-panel button:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+#brh-panel .brh-title{font-size:22px;font-weight:750;letter-spacing:.2px;white-space:nowrap}
 #brh-panel .brh-sp{flex:1}
-#brh-panel .brh-ico{width:22px;height:22px;border:0;border-radius:6px;background:rgba(255,255,255,.07);
- color:#cbd5e1;cursor:pointer;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center}
-#brh-panel .brh-ico:hover{background:rgba(255,255,255,.16);color:#fff}
-#brh-panel .brh-body{padding:10px 11px 11px}
-#brh-panel .brh-row{display:flex;align-items:center;gap:6px;font-size:11px;color:#9aa4b2;margin-bottom:6px}
-#brh-panel .brh-row b{color:#e9edf3;font-weight:600;font-size:12px}
-#brh-panel .brh-bar{height:4px;border-radius:4px;background:rgba(255,255,255,.09);overflow:hidden;margin-bottom:9px}
-#brh-panel .brh-bar i{display:block;height:100%;width:0;border-radius:4px;
- background:linear-gradient(90deg,#4f9cf9,#3bd47f);transition:width .4s}
-#brh-panel .brh-status{font-size:11.5px;color:#c7d0dc;margin-bottom:4px;
- white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#brh-panel .brh-timer{font-size:22px;font-weight:700;letter-spacing:.5px;
- font-variant-numeric:tabular-nums;color:#4f9cf9;line-height:1.2;margin-bottom:2px}
-#brh-panel .brh-word{font-size:11px;color:#7f8a99;min-height:16px;white-space:nowrap;
- overflow:hidden;text-overflow:ellipsis;margin-bottom:9px}
-#brh-panel .brh-btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px}
-#brh-panel button.brh-btn{height:28px;border:1px solid rgba(255,255,255,.1);border-radius:7px;
- background:rgba(255,255,255,.06);color:#dfe6ee;font-size:11.5px;cursor:pointer;transition:.15s}
-#brh-panel button.brh-btn:hover{background:rgba(255,255,255,.15)}
-#brh-panel button.brh-btn.pri{background:linear-gradient(180deg,#3f8ef2,#2f78d8);border-color:#4f9cf9;color:#fff}
-#brh-panel button.brh-btn.pri:hover{filter:brightness(1.1)}
-#brh-panel .brh-cfg{display:none;border-top:1px solid rgba(255,255,255,.08);padding-top:8px;margin-bottom:6px}
-#brh-panel .brh-cfg.on{display:block}
-#brh-panel .brh-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-#brh-panel .brh-field{display:flex;flex-direction:column;gap:2px}
-#brh-panel .brh-field span{font-size:10px;color:#8b95a3}
-#brh-panel .brh-field input{width:100%;height:24px;border-radius:6px;border:1px solid rgba(255,255,255,.12);
- background:rgba(0,0,0,.3);color:#e9edf3;font-size:11px;padding:0 6px;outline:none}
-#brh-panel .brh-field input:focus{border-color:#4f9cf9}
-#brh-panel .brh-opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:7px;font-size:10.5px;color:#9aa4b2}
-#brh-panel .brh-opts label{display:flex;align-items:center;gap:3px;cursor:pointer}
-#brh-panel .brh-save{margin-top:8px;width:100%;height:26px;border-radius:7px;border:1px solid #4f9cf9;
- background:rgba(79,156,249,.15);color:#8fc0ff;cursor:pointer;font-size:11.5px}
-#brh-panel .brh-save:hover{background:rgba(79,156,249,.28)}
-#brh-panel .brh-log{border-top:1px solid rgba(255,255,255,.08);padding-top:7px;max-height:88px;
- overflow:auto;font-size:10.5px;color:#6f7a88;line-height:1.7;font-family:ui-monospace,Consolas,monospace}
+#brh-panel .brh-ico{width:31px;height:31px;padding:0;border:0;border-radius:10px;background:transparent;display:grid;place-items:center;
+ cursor:pointer;font-size:23px;line-height:1;opacity:.9;transition:background .15s ease,scale .15s ease}
+#brh-panel .brh-ico:hover{background:rgba(255,255,255,.24)}
+#brh-panel .brh-ico:active{scale:.94}
+#brh-panel .brh-body{padding:0 18px 16px}
+#brh-panel .brh-connect{display:flex;align-items:center;gap:9px;padding:2px 4px 13px;border-bottom:1px solid rgba(23,79,141,.22);font-size:16px;font-weight:650}
+#brh-panel .brh-status{display:none}
+#brh-panel[data-theme="dark"] .brh-connect{border-color:rgba(205,231,255,.34)}
+#brh-panel .brh-status-dot{width:13px;height:13px;flex:0 0 13px;border-radius:50%;background:#9aa8ba;box-shadow:0 0 0 2px rgba(255,255,255,.32)}
+#brh-panel.run .brh-status-dot{background:#39eb5f;box-shadow:0 0 12px rgba(57,235,95,.85)}
+#brh-panel.pause .brh-status-dot{background:#ffbf3c;box-shadow:0 0 12px rgba(255,191,60,.75)}
+#brh-panel.err .brh-status-dot{background:#ff5a67;box-shadow:0 0 12px rgba(255,90,103,.75)}
+#brh-panel .brh-state{margin-left:auto;padding:6px 12px;border-radius:999px;background:rgba(41,151,255,.16);color:#0878ed;font-size:14px;font-weight:700;white-space:nowrap}
+#brh-panel[data-theme="dark"] .brh-state{background:rgba(61,171,255,.2);color:#65c8ff}
+#brh-panel .brh-stats{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:16px 0 13px}
+#brh-panel .brh-stat{min-width:0;padding:0 12px}
+#brh-panel .brh-stat:first-child{padding-left:10px;border-right:1px solid rgba(23,79,141,.28)}
+#brh-panel[data-theme="dark"] .brh-stat:first-child{border-color:rgba(205,231,255,.38)}
+#brh-panel .brh-stat-label{display:block;font-size:16px;font-weight:650;margin-bottom:5px}
+#brh-panel .brh-stat-value{display:block;font-size:42px;line-height:1.08;font-weight:800;letter-spacing:-1.6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#brh-panel .brh-stat-value small{font-size:20px;font-weight:600;letter-spacing:0;opacity:.7}
+#brh-panel .brh-stat.points .brh-stat-value{color:#0b943b}
+#brh-panel[data-theme="dark"] .brh-stat.points .brh-stat-value{color:#34e783}
+#brh-panel .brh-bar{height:11px;border-radius:999px;background:rgba(71,128,187,.24);overflow:hidden;margin:0 0 14px;box-shadow:inset 0 1px 2px rgba(27,67,109,.12)}
+#brh-panel .brh-bar i{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#16a8ff,#0d74ee);box-shadow:0 0 10px rgba(10,139,255,.45);transition:width .4s ease}
+#brh-panel .brh-next{display:flex;align-items:center;gap:12px;padding:11px 13px;border:1px solid rgba(255,255,255,.65);border-radius:19px;
+ background:rgba(255,255,255,.32);box-shadow:inset 0 1px rgba(255,255,255,.45)}
+#brh-panel[data-theme="dark"] .brh-next{border-color:rgba(210,236,255,.28);background:rgba(116,173,235,.17)}
+#brh-panel .brh-next-icon{font-size:29px;line-height:1}
+#brh-panel .brh-next-label{font-size:17px;font-weight:650}
+#brh-panel .brh-timer{margin-left:auto;font-size:28px;line-height:1;font-weight:800;letter-spacing:.4px;font-variant-numeric:tabular-nums;color:#0878ed;white-space:nowrap}
+#brh-panel[data-theme="dark"] .brh-timer{color:#24baff}
+#brh-panel .brh-activity{display:flex;align-items:center;gap:11px;padding:15px 8px 13px;font-size:17px}
+#brh-panel .brh-activity-icon{font-size:27px;line-height:1}
+#brh-panel .brh-activity b{font-weight:700}
+#brh-panel .brh-activity [data-k="activity"]{margin-left:auto;color:#657d9f;font-weight:650}
+#brh-panel[data-theme="dark"] .brh-activity [data-k="activity"]{color:#b5cae7}
+#brh-panel .brh-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+#brh-panel button.brh-btn{height:45px;border:1px solid rgba(255,255,255,.72);border-radius:999px;background:rgba(255,255,255,.36);
+ color:#102957;font-size:17px;font-weight:700;cursor:pointer;transition:filter .15s ease,scale .15s ease,background .15s ease;box-shadow:inset 0 1px rgba(255,255,255,.55)}
+#brh-panel[data-theme="dark"] button.brh-btn{border-color:rgba(206,233,255,.38);background:rgba(111,169,232,.25);color:#fff}
+#brh-panel button.brh-btn:hover:not(:disabled){filter:brightness(1.08)}
+#brh-panel button.brh-btn:active:not(:disabled){scale:.97}
+#brh-panel button.brh-btn:disabled{opacity:.48;cursor:default}
+#brh-panel button.brh-btn.pri{color:#fff;background:linear-gradient(145deg,#27b9ff,#0871ee);border-color:rgba(92,211,255,.75);box-shadow:0 6px 15px rgba(0,112,239,.3),inset 0 1px rgba(255,255,255,.55)}
+#brh-panel .brh-btn[data-act="stop"]{display:none}
+#brh-panel.run .brh-btn[data-act="start"],#brh-panel.pause .brh-btn[data-act="start"]{display:none}
+#brh-panel.run .brh-btn[data-act="stop"],#brh-panel.pause .brh-btn[data-act="stop"]{display:block}
+#brh-panel.run .brh-btn[data-act="act"],#brh-panel.pause .brh-btn[data-act="act"]{display:none}
+#brh-panel .brh-log-toggle{width:100%;display:flex;align-items:center;gap:11px;padding:14px 5px 0;border:0;border-top:1px solid rgba(23,79,141,.22);
+ background:transparent;color:inherit;font-size:17px;font-weight:700;cursor:pointer;text-align:left}
+#brh-panel[data-theme="dark"] .brh-log-toggle{border-color:rgba(205,231,255,.34)}
+#brh-panel .brh-log-chevron{margin-left:auto;font-size:22px;line-height:1;transition:rotate .18s ease}
+#brh-panel.logs-open .brh-log-chevron{rotate:180deg}
+#brh-panel .brh-log{display:none;max-height:90px;overflow:auto;padding:9px 2px 0;font-size:11px;color:#536b8d;line-height:1.7;font-family:ui-monospace,Consolas,monospace}
+#brh-panel[data-theme="dark"] .brh-log{color:#bdd1ea}
+#brh-panel.logs-open .brh-log{display:block}
 #brh-panel .brh-log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #brh-panel .brh-log::-webkit-scrollbar{width:4px}
-#brh-panel .brh-log::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:4px}
+#brh-panel .brh-log::-webkit-scrollbar-thumb{background:rgba(20,73,131,.25);border-radius:4px}
+#brh-panel .brh-word{height:0;overflow:hidden;opacity:0}
+#brh-panel .brh-cfg{display:none;border-top:1px solid rgba(23,79,141,.22);padding-top:12px;margin-top:9px}
+#brh-panel .brh-cfg.on{display:block}
+#brh-panel .brh-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#brh-panel .brh-field{display:flex;flex-direction:column;gap:3px}
+#brh-panel .brh-field span{font-size:11px;color:#536b8d}
+#brh-panel[data-theme="dark"] .brh-field span{color:#bdd1ea}
+#brh-panel .brh-field input{width:100%;height:28px;border-radius:8px;border:1px solid rgba(52,108,169,.25);background:rgba(255,255,255,.36);color:inherit;font-size:12px;padding:0 7px;outline:none}
+#brh-panel[data-theme="dark"] .brh-field input{border-color:rgba(206,233,255,.3);background:rgba(0,20,61,.3)}
+#brh-panel .brh-field input:focus{border-color:#0878ed;box-shadow:0 0 0 2px rgba(8,120,237,.2)}
+#brh-panel .brh-opts{display:flex;flex-wrap:wrap;gap:8px 12px;margin-top:9px;font-size:11px;color:#536b8d}
+#brh-panel[data-theme="dark"] .brh-opts{color:#bdd1ea}
+#brh-panel .brh-opts label{display:flex;align-items:center;gap:4px;cursor:pointer}
+#brh-panel .brh-save{margin-top:10px;width:100%;height:30px;border-radius:999px;border:1px solid #1688f4;background:rgba(22,136,244,.14);color:#0878ed;cursor:pointer;font-size:12px;font-weight:700}
+#brh-panel[data-theme="dark"] .brh-save{color:#65c8ff;background:rgba(45,169,255,.18)}
+#brh-panel.mini{width:68px;height:68px;border-radius:50%;right:18px;bottom:18px;box-shadow:0 12px 30px rgba(10,74,148,.36)}
+#brh-panel.mini .brh-head{height:100%;padding:0;justify-content:center}
+#brh-panel.mini .brh-drag{width:48px;height:48px;flex-basis:48px;border-radius:15px}
+#brh-panel.mini .brh-title,#brh-panel.mini .brh-sp,#brh-panel.mini .brh-status-dot,#brh-panel.mini .brh-ico[data-act="cfg"],#brh-panel.mini .brh-body{display:none}
+#brh-panel.mini .brh-ico[data-act="fold"]{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;font-size:0;background:transparent}
+#brh-panel.mini .brh-ico[data-act="fold"]::after{content:'+';font-size:19px;position:absolute;right:4px;bottom:3px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.48);color:#12376b}
+#brh-panel.mini .brh-drag{cursor:pointer}
+@media (max-width:420px){#brh-panel{right:12px;bottom:12px;width:min(360px,calc(100vw - 24px));border-radius:23px}.brh-title{font-size:20px!important}}
+@media (prefers-reduced-motion:reduce){#brh-panel,#brh-panel *{transition:none!important}}
 `;
 
     function injectStyle() {
@@ -1137,32 +1247,46 @@
 
     let panel = null;
 
+    function panelTheme() {
+        const root = document.documentElement, body = document.body;
+        const attrs = [root?.dataset?.theme, root?.dataset?.colorScheme, body?.dataset?.theme, body?.dataset?.colorScheme]
+            .filter(Boolean).join(' ').toLowerCase();
+        if (/dark|night/.test(attrs) || root?.classList?.contains('dark') || body?.classList?.contains('dark')) return 'dark';
+        try { if (globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches) return 'dark'; } catch { /* ignore */ }
+        return 'light';
+    }
+
     function injectPanel() {
         if (!cfg.showPanel) return;
         if ($('#brh-panel')) { panel = $('#brh-panel'); return; }
         injectStyle();
         const el = document.createElement('div');
         el.id = 'brh-panel';
+        el.dataset.theme = panelTheme();
         el.innerHTML = `
 <div class="brh-head">
-  <span class="brh-dot"></span>
+  <button class="brh-drag" data-act="drag" aria-label="拖动 Rewards 助手，可用方向键移动">R</button>
   <span class="brh-title">Rewards 助手</span>
   <span class="brh-sp"></span>
-  <button class="brh-ico" data-act="cfg" title="设置">⚙</button>
-  <button class="brh-ico" data-act="fold" title="折叠">—</button>
+  <button class="brh-ico" data-act="cfg" aria-label="设置" title="设置">⚙</button>
+  <button class="brh-ico" data-act="fold" aria-label="切换迷你悬浮模式" aria-expanded="true" title="迷你悬浮">−</button>
 </div>
 <div class="brh-body">
-  <div class="brh-row"><span>今日</span><b data-k="count">0/30</b>
-    <span style="margin-left:auto">积分</span><b data-k="pts">+0</b></div>
-  <div class="brh-bar"><i data-k="fill"></i></div>
-  <div class="brh-status" data-k="status">待机中</div>
-  <div class="brh-timer" data-k="timer">--</div>
-  <div class="brh-word" data-k="word"></div>
+  <div class="brh-connect"><span class="brh-status-dot" aria-hidden="true"></span><span data-k="connection">面板已连接</span><span class="brh-state" data-k="state">待机</span><span class="brh-status" data-k="status" aria-hidden="true">待机中</span></div>
+  <div class="brh-stats">
+    <div class="brh-stat"><span class="brh-stat-label">今日搜索</span><span class="brh-stat-value" data-k="count">0/30</span></div>
+    <div class="brh-stat points"><span class="brh-stat-label">今日积分</span><span class="brh-stat-value" data-k="pts">—</span></div>
+  </div>
+  <div class="brh-bar" aria-label="搜索进度"><i data-k="fill"></i></div>
+  <div class="brh-next"><span class="brh-next-icon" aria-hidden="true">◷</span><span class="brh-next-label">下次搜索</span><b class="brh-timer" data-k="timer">--</b></div>
+  <div class="brh-activity"><span class="brh-activity-icon" aria-hidden="true">☷</span><b>每日活动</b><span data-k="activity">待开始</span></div>
   <div class="brh-btns">
     <button class="brh-btn pri" data-act="start">开始</button>
     <button class="brh-btn" data-act="pause">暂停</button>
+    <button class="brh-btn" data-act="stop">停止</button>
     <button class="brh-btn" data-act="act">每日活动</button>
   </div>
+  <button class="brh-log-toggle" data-act="logs" aria-expanded="false"><span aria-hidden="true">▱</span><span>运行日志</span><span class="brh-log-chevron" aria-hidden="true">⌄</span></button>
   <div class="brh-cfg">
     <div class="brh-grid">
       <label class="brh-field"><span>目标次数</span><input data-c="target" type="number" min="1" max="200"></label>
@@ -1179,54 +1303,71 @@
       <label><input type="checkbox" data-o="autoActivity">自动活动</label>
       <label><input type="checkbox" data-o="nightSlow">夜间减速</label>
       <label><input type="checkbox" data-o="fatigue">疲劳模拟</label>
+      <label><input type="checkbox" data-o="miniMode">迷你悬浮</label>
     </div>
     <button class="brh-save" data-act="save">保存设置</button>
   </div>
+  <div class="brh-word" data-k="word"></div>
   <div class="brh-log"></div>
 </div>`;
         document.body.appendChild(el);
         panel = el;
 
-        // 拖动
-        const head = $('.brh-head', el);
+        const toggleMini = (value) => {
+            const mini = value == null ? !el.classList.contains('mini') : !!value;
+            el.classList.toggle('mini', mini);
+            const fold = $('[data-act="fold"]', el);
+            if (fold) { fold.textContent = mini ? '+' : '−'; fold.setAttribute('aria-expanded', String(!mini)); }
+            cfg.miniMode = mini;
+            saveCfg();
+        };
+        const handle = $('.brh-drag', el);
         let drag = null;
-        head.addEventListener('mousedown', (e) => {
-            if (e.target.closest('button')) return;
-            const r = el.getBoundingClientRect();
-            drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width };
-            e.preventDefault();
+        const moveTo = (left, top) => {
+            const maxLeft = Math.max(0, window.innerWidth - el.offsetWidth), maxTop = Math.max(0, window.innerHeight - el.offsetHeight);
+            el.style.left = clamp(left, 0, maxLeft) + 'px'; el.style.top = clamp(top, 0, maxTop) + 'px';
+            el.style.right = 'auto'; el.style.bottom = 'auto';
+        };
+        handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            const r = el.getBoundingClientRect(); drag = {dx:e.clientX-r.left, dy:e.clientY-r.top};
+            handle.classList.add('dragging'); handle.setPointerCapture?.(e.pointerId); e.preventDefault();
         });
-        document.addEventListener('mousemove', (e) => {
-            if (!drag) return;
-            el.style.left = clamp(e.clientX - drag.dx, 0, window.innerWidth - drag.w) + 'px';
-            el.style.top = clamp(e.clientY - drag.dy, 0, window.innerHeight - 60) + 'px';
-            el.style.right = 'auto';
-            el.style.bottom = 'auto';
-        });
-        document.addEventListener('mouseup', () => {
-            if (!drag) return;
-            drag = null;
-            store.set('ui_pos', { left: el.style.left, top: el.style.top });
+        handle.addEventListener('pointermove', (e) => { if (drag) moveTo(e.clientX-drag.dx, e.clientY-drag.dy); });
+        const endDrag = () => { if (!drag) return; drag = null; handle.classList.remove('dragging'); store.set('ui_pos',{left:el.style.left,top:el.style.top}); };
+        handle.addEventListener('pointerup', endDrag); handle.addEventListener('pointercancel', endDrag); handle.addEventListener('lostpointercapture', endDrag);
+        handle.addEventListener('keydown', (e) => {
+            const step = e.shiftKey ? 40 : 15;
+            if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+            const r = el.getBoundingClientRect(); e.preventDefault();
+            moveTo(r.left + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0), r.top + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0));
+            store.set('ui_pos',{left:el.style.left,top:el.style.top});
         });
         const pos = store.get('ui_pos', null);
-        if (pos && pos.left) { el.style.left = pos.left; el.style.top = pos.top; el.style.right = 'auto'; el.style.bottom = 'auto'; }
+        if (pos?.left) { el.style.left=pos.left; el.style.top=pos.top; el.style.right='auto'; el.style.bottom='auto'; }
+        const observer = () => { if (panel) panel.dataset.theme = panelTheme(); };
+        try { globalThis.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', observer); } catch { /* ignore */ }
+        try { globalThis.addEventListener?.('resize', () => { if (!panel || !el.style.left) return; const r = el.getBoundingClientRect(); moveTo(r.left, r.top); }); } catch { /* ignore */ }
 
         el.addEventListener('click', (e) => {
             const btn = e.target.closest('[data-act]');
-            if (!btn) return;
+            if (!btn) { if (el.classList.contains('mini')) toggleMini(false); return; }
             const act = btn.dataset.act;
-            if (act === 'fold') { el.classList.toggle('fold'); btn.textContent = el.classList.contains('fold') ? '+' : '—'; }
+            if (act === 'drag') return;
+            if (act === 'fold') toggleMini();
             else if (act === 'cfg') { $('.brh-cfg', el).classList.toggle('on'); syncCfgUI(); }
+            else if (act === 'logs') { el.classList.toggle('logs-open'); btn.setAttribute('aria-expanded', String(el.classList.contains('logs-open'))); }
             else if (act === 'start') { if (loadState().paused) resumeRun(); else startRun(); }
-            else if (act === 'pause') { const st = loadState(); if (st.paused) resumeRun(); else pauseRun('手动暂停'); }
-            else if (act === 'act') { startActivities(); }
-            else if (act === 'save') { saveCfgFromUI(); }
+            else if (act === 'pause') { if (loadState().paused || claiming) stopRun(); else pauseRun('手动暂停'); }
+            else if (act === 'stop') stopRun();
+            else if (act === 'act') startActivities();
+            else if (act === 'save') saveCfgFromUI();
         });
 
+        if (cfg.miniMode) toggleMini(true);
         syncCfgUI();
         render();
     }
-
     function syncCfgUI() {
         if (!panel) return;
         $$('[data-c]', panel).forEach((i) => { i.value = cfg[i.dataset.c]; });
@@ -1252,6 +1393,11 @@
         if (cfg.dwellMax < cfg.dwellMin) cfg.dwellMax = cfg.dwellMin;
         $$('[data-o]', panel).forEach((i) => { cfg[i.dataset.o] = i.checked; });
         saveCfg();
+        if (panel) {
+            panel.classList.toggle('mini', !!cfg.miniMode);
+            const fold = $('[data-act="fold"]', panel);
+            if (fold) { fold.textContent = cfg.miniMode ? '+' : '−'; fold.setAttribute('aria-expanded', String(!cfg.miniMode)); }
+        }
         syncCfgUI();
         log('设置已保存');
         render();
@@ -1269,13 +1415,24 @@
     function render() {
         if (!panel) return;
         const st = loadState();
+        if (panel.dataset) panel.dataset.theme = panelTheme();
         panel.classList.remove('run', 'pause', 'err');
-        if (st.running && st.paused) panel.classList.add('pause');
-        else if (st.running) panel.classList.add('run');
-        if (/受限|验证|暂停/.test(st.status || '')) panel.classList.add('err');
+        const active = st.running || st.phase === 'activity';
+        const otherTab = st.panelRun && !ownsPanelRun(st);
+        const count = sentCount(st);
+        if (st.paused) panel.classList.add('pause');
+        else if (active) panel.classList.add('run');
+        if (/受限|验证|失败|未能读取/.test(st.status || '')) panel.classList.add('err');
 
         const cnt = $('[data-k="count"]', panel);
-        if (cnt) cnt.textContent = `${st.count}/${cfg.target}`;
+        if (cnt) cnt.textContent = (st.date === todayStr() ? '' : '跨日任务 ') + count + '/' + cfg.target;
+
+        const connection = $('[data-k="connection"]', panel);
+        if (connection) connection.textContent = PANEL_BRIDGE || st.panelRun ? '面板已连接' : '脚本已就绪';
+        const stateEl = $('[data-k="state"]', panel);
+        if (stateEl) stateEl.textContent = active ? (st.paused ? '已暂停' : '运行中') : st.phase === 'done' ? '已完成' : '待机';
+        const activityEl = $('[data-k="activity"]', panel);
+        if (activityEl) activityEl.textContent = st.phase === 'activity' ? '进行中' : st.actsKeys?.length ? '已打开' : '待开始';
 
         const pts = $('[data-k="pts"]', panel);
         if (pts) {
@@ -1284,16 +1441,17 @@
         }
 
         const fill = $('[data-k="fill"]', panel);
-        if (fill) fill.style.width = Math.min(100, (st.count / cfg.target) * 100) + '%';
+        if (fill) fill.style.width = Math.min(100, (count / cfg.target) * 100) + '%';
 
         const stEl = $('[data-k="status"]', panel);
-        if (stEl) stEl.textContent = st.status || '待机中';
+        if (stEl) stEl.textContent = otherTab && !st.paused ? '任务由另一个标签页管理' : st.status || '待机中';
 
         const tm = $('[data-k="timer"]', panel);
         if (tm) {
             if (st.running && !st.paused && st.nextAt > Date.now()) tm.textContent = fmtDur(st.nextAt - Date.now());
-            else if (st.running && st.paused) tm.textContent = '已暂停';
-            else if (!st.running && st.count >= cfg.target) tm.textContent = '已完成';
+            else if (st.paused) tm.textContent = '已暂停';
+            else if (st.phase === 'activity') tm.textContent = '活动处理中';
+            else if (st.phase === 'done') tm.textContent = '已完成';
             else tm.textContent = '--';
         }
 
@@ -1301,9 +1459,19 @@
         if (wd) wd.textContent = st.currentWord ? '当前：' + st.currentWord : '';
 
         const startBtn = $('[data-act="start"]', panel);
-        if (startBtn) startBtn.textContent = st.paused ? '继续' : '开始';
+        if (startBtn) {
+            startBtn.textContent = claiming ? '启动中' : st.paused ? '继续' : '开始';
+            startBtn.disabled = claiming || (active && !st.paused);
+        }
         const pauseBtn = $('[data-act="pause"]', panel);
-        if (pauseBtn) pauseBtn.textContent = st.paused ? '继续' : '暂停';
+        if (pauseBtn) {
+            pauseBtn.textContent = st.paused || claiming ? '停止' : '暂停';
+            pauseBtn.disabled = !claiming && (!!otherTab || (!active && !st.paused));
+        }
+        const actBtn = $('[data-act="act"]', panel);
+        if (actBtn) actBtn.disabled = active || st.paused || claiming;
+        const stopBtn = $('[data-act="stop"]', panel);
+        if (stopBtn) stopBtn.disabled = !claiming && (!!otherTab || (!active && !st.paused));
     }
 
     /* ============================================================
@@ -1313,17 +1481,18 @@
     function startTicker(cb) {
         if (tickerStarted) return;
         tickerStarted = true;
+        // Lock renewal must also work if the page blocks Worker creation.
+        setInterval(() => {
+            const st = loadState();
+            if (!st.paused && (st.running || st.phase === 'activity') && isOwnerTab()
+                && (!st.panelRun || ownsPanelRun(st))) store.set('lock', { id: tabId(), ts: Date.now() });
+        }, 30000);
         try {
             const code = "let t=null;onmessage=e=>{if(e.data==='start'){clearInterval(t);t=setInterval(()=>postMessage(1),1000)}}";
             const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
             const w = new Worker(url);
             w.onmessage = cb;
             w.postMessage('start');
-            setInterval(() => {
-                const st = loadState();
-                if (!st.paused && (st.running || st.phase === 'activity') && isOwnerTab()
-                    && (!st.panelRun || ownsPanelRun(st))) store.set('lock', { id: tabId(), ts: Date.now() });
-            }, 30000);
         } catch (e) {
             setInterval(cb, 1000);
         }
@@ -1331,7 +1500,7 @@
 
     function heartbeatStart() {
         const st = loadState();
-        if (st.running && isOwnerTab()) acquireLock();
+        if ((st.running || st.phase === 'activity') && !st.paused && isOwnerTab()) acquireLock();
     }
 
     /* ============================================================
@@ -1350,9 +1519,11 @@
     function clearToday() {
         const st = loadState();
         if ((st.running || st.phase === 'activity') && !isOwnerTab()) return;
+        if (st.panelRun && !ownsPanelRun(st)) return;
         if (ownsPanelRun(st)) reportRun('finish', { status: 'stopped', reason: '用户清除了今日状态' }, st);
+        stopGeneration++;
         store.del('state');
-        store.del('lock');
+        releaseLock();
         log('已清除今日状态');
         render();
         alert('已清除今日状态，可重新开始');
@@ -1367,7 +1538,7 @@
         reg('🎯 立即做每日活动', startActivities);
         reg('⚙ 打开设置面板', () => {
             if (!cfg.showPanel) { cfg.showPanel = true; saveCfg(); injectPanel(); }
-            if (panel) { panel.classList.remove('fold'); $('.brh-cfg', panel).classList.add('on'); syncCfgUI(); }
+            if (panel) { panel.classList.remove('mini'); cfg.miniMode = false; saveCfg(); $('.brh-cfg', panel).classList.add('on'); syncCfgUI(); render(); }
         });
         reg('📊 打开 Rewards 面板', () => openRewards());
         reg('🗑 清除今日状态', () => clearToday());
@@ -1385,25 +1556,27 @@
         if (st.paused || !isOwnerTab() || (st.panelRun && !ownsPanelRun(st))) return;
         if (st.phase === 'activity') {
             if (!acquireLock()) return;
+            const generation = stopGeneration;
             const problem = await checkStart();
+            if (generation !== stopGeneration) return;
             if (problem) {
                 if (!loadState().paused) pauseRun(problem, 'interrupted');
                 releaseLock();
                 return;
             }
-            const n = await doActivities();
+            const outcome = await doActivities();
             const st2 = loadState();
+            if (!outcome || st2.paused || st2.phase !== 'activity' || st2.panelLease !== st.panelLease) return;
             releaseLock();
-            if (st2.paused || st2.phase !== 'activity') return;
-            st2.phase = 'done';
-            st2.status = n ? `已打开 ${n} 个活动` : '每日活动已处理';
+            st2.phase = outcome.status === 'success' ? 'done' : 'idle';
+            st2.status = outcome.reason;
             saveState(st2);
             updatePoints(false);
             const done = loadState();
-            reportRun('finish', { status: 'success', reason: done.status }, done);
+            reportRun('finish', outcome, done);
             if (ownsPanelRun(done)) clearPanelRun(done.panelRun);
             render();
-            if (cfg.notify) notify('Rewards 每日任务', n ? `活动已打开 ${n} 个` : '今日活动已完成');
+            if (cfg.notify) notify('Rewards 每日任务', outcome.reason);
         } else if (!st.running) {
             setStatus(st.count >= cfg.target ? `今日已完成 ${st.count} 次搜索` : '待机中');
             render();
@@ -1435,7 +1608,7 @@
         }
 
         const st = loadState();
-        if (st.running && !st.paused && (!st.panelRun || ownsPanelRun(st))) heartbeatStart();
+        if (!st.panelRun || ownsPanelRun(st)) heartbeatStart();
 
         startTicker(() => render());
         registerMenu();

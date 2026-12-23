@@ -2,15 +2,15 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v1.0.0
+## 下载 v1.0.1
 
-[查看 1.0 更新说明](docs/releases/v1.0.0.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.0)
+[查看 1.0.1 更新说明](docs/releases/v1.0.1.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.1)
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.0/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.0/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.0/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.1/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.1/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.1/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### 主题对比
 
@@ -27,7 +27,7 @@ Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定�
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-从旧版升级前，请结束正在运行的任务并备份整个 data 目录。下载备用 Chromium 时可单独指定 HTTP 代理。使用油猴脚本的用户请在「参与模式 → 连接与安装工具」重新安装助手 **1.2.3**，以便断线重连后补报暂停或结束原因。 [从旧版覆盖升级](#从旧版覆盖升级)
+从旧版升级前，请结束正在运行的任务并备份整个 data 目录。下载备用 Chromium 时可单独指定 HTTP 代理。使用油猴脚本的用户请在「参与模式 → 连接与安装工具」重新安装助手 **1.2.4**，以便断线重连后补报暂停或结束原因。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 如果提示 TLS 握手中断，可在「关于 → 网络直连」测试 Rewards、必应、微软登录和移动授权站点的 HTTPS 连接。检测不带账号和账号代理。全自动任务直连默认关闭，开启后从下次任务起对所有账号生效，会跳过账号代理和常规系统代理，可能暴露真实出口 IP。它不修改系统设置，无法控制 TUN 或网关转发。
 
