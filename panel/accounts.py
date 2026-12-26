@@ -751,7 +751,10 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
 
     def worker() -> None:
         try:
-            env = balance.browser_env(DATA_DIR, BROWSER_ROOT)
+            env = balance.browser_env(DATA_DIR, BROWSER_ROOT, {
+                "url": account.get("proxy_url", ""), "port": account.get("proxy_port", 0),
+                "username": account.get("proxy_user", ""), "password": account.get("proxy_pass", "")
+            } if account else None)
             env["REWARDS_APP_ROOT"] = str(ROOT)
             env["REWARDS_DATA_DIR"] = str(DATA_DIR)
             env["REWARDS_LOGIN_BROWSER"] = run_history.engine_browser_channel(DATA_DIR)

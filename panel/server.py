@@ -88,6 +88,8 @@ PREFS_DEFAULT = {"theme": "light", "finish": "liquid", "onlyActive": False, "kee
 _prefs_lock = threading.RLock()
 _schedule_lock = threading.Lock()
 _config_lock = threading.Lock()
+_task_ip_lock = threading.Lock()
+_task_ip_state = {"key": "", "checkedAt": 0.0, "result": None}
 TOKEN_FILE = DATA_DIR / ".api-token"
 
 
@@ -904,6 +906,61 @@ def check_task_network() -> dict:
         return {"ok": False, "msg": "无法运行网络检查，请检查任务引擎是否完整"}
 
 
+def _task_ip_context() -> dict | None:
+    """Return the route used by the currently active account, without exposing secrets."""
+    try:
+        history = run_history.read(DATA_DIR)
+        active = next((run for run in history if run["status"] == "running"), None)
+        if not active:
+            return None
+        progress = run_history.progress(DATA_DIR, active, history)
+        current = next((row for row in progress.get("accounts", []) if row.get("status") == "started"), None)
+        accounts = acct.load(DATA_DIR)
+        email = current.get("email") if current else accounts.get("active")
+        account = next((row for row in accounts.get("accounts", [])
+                        if row.get("email", "").casefold() == str(email or "").casefold()), None)
+        if not account:
+            return None
+        proxy = {
+            "url": str(account.get("proxy_url") or ""),
+            "port": account.get("proxy_port") or 0,
+            "username": str(account.get("proxy_user") or ""),
+            "password": str(account.get("proxy_pass") or ""),
+        }
+        route = "direct" if run_history.task_direct(DATA_DIR) else "proxy" if proxy["url"] else "system"
+        return {"runId": active["id"], "email": account.get("email", ""),
+                "alias": account.get("alias") or account.get("email", "").split("@", 1)[0],
+                "route": route, "proxy": proxy if route == "proxy" else {}}
+    except (acct.AccountStoreError, OSError, sqlite3.Error, ValueError, TypeError):
+        return None
+
+
+def check_task_ip(*, force: bool = False) -> dict:
+    context = _task_ip_context()
+    if not context:
+        return {"ok": False, "state": "idle", "msg": "当前没有运行中的任务"}
+    key = json.dumps({key: context[key] for key in ("runId", "email", "route")}, sort_keys=True)
+    now = time.monotonic()
+    with _task_ip_lock:
+        if not force and _task_ip_state["key"] == key and now - _task_ip_state["checkedAt"] < 30:
+            return dict(_task_ip_state["result"] or {"ok": False, "state": "checking"})
+        _task_ip_state.update(key=key, checkedAt=now, result={"ok": False, "state": "checking"})
+    payload = json.dumps({"proxy": context["proxy"]}, ensure_ascii=False).encode("utf-8")
+    try:
+        process = subprocess.run(
+            [str(NODE), str(ROOT / "task-ip.cjs")], cwd=ROOT, input=payload,
+            env=run_history.task_network_env(DATA_DIR, os.environ),
+            capture_output=True, timeout=12, check=False, creationflags=run_history.NO_WINDOW)
+        result = json.loads(process.stdout.decode("utf-8", errors="replace") or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        result = {"ok": False, "msg": "无法检查当前任务的公共出口 IP"}
+    result.update({"runId": context["runId"], "state": "ready" if result.get("ok") else "error", "route": context["route"],
+                   "account": context["alias"], "checkedAt": int(time.time())})
+    with _task_ip_lock:
+        _task_ip_state.update(key=key, checkedAt=now, result=result)
+    return result
+
+
 def selftest() -> dict:
     checks = []
     ok, detail = _node_version()
@@ -1033,7 +1090,12 @@ def start_balance_sync(expected_email=None) -> dict:
 
     def worker() -> None:
         try:
-            points = balance.read(SESSION_DB, email, root=ROOT, data=DATA_DIR, browser_root=BROWSER_ROOT)
+            account = next((row for row in acct.load(DATA_DIR).get("accounts", [])
+                            if row.get("email", "").casefold() == email.casefold()), None)
+            proxy = {"url": account.get("proxy_url", ""), "port": account.get("proxy_port", 0),
+                     "username": account.get("proxy_user", ""), "password": account.get("proxy_pass", "")} if account else None
+            points = balance.read(SESSION_DB, email, root=ROOT, data=DATA_DIR,
+                                 browser_root=BROWSER_ROOT, proxy=proxy)
             with _balance_lock:
                 _expire_balance_syncs()
                 if _balance_jobs.get(email) is not job:
@@ -1358,6 +1420,10 @@ def build_status() -> dict:
         synced = {key: value for key, value in job.items() if key not in ("deadline", "started")}
         if synced.get("state") == "syncing":
             synced["remaining"] = max(1, int(job["deadline"] - time.monotonic()) + 1)
+    with _task_ip_lock:
+        cached_task_ip = (dict(_task_ip_state["result"])
+                          if active_run and _task_ip_state["result"]
+                          and _task_ip_state["result"].get("runId") == active_run["id"] else None)
     try:
         notices = run_history.read_notifications(DATA_DIR)
     except (OSError, sqlite3.Error):
@@ -1390,6 +1456,7 @@ def build_status() -> dict:
         "balanceTrend": acct.balance_trend(accounts["items"], history),
         "today": datetime.now().date().isoformat(),
         "progress": run_history.progress(DATA_DIR, active_run, history) if active_run else None,
+        "taskIp": cached_task_ip if active_run else None,
         "balanceSync": synced,
         "noticeCount": notices["unread"],
         "noticeMuted": notices["muted"],
@@ -1677,6 +1744,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/diagnostics":
             report = diagnostics.make_report(ROOT, DATA_DIR, portable_version(), _app_version())
             self._send(200, json.dumps({"report": report, "fields": diagnostics.REPORT_FIELDS}, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+        if self.path == "/api/network/ip":
+            result = check_task_ip(force=True)
+            self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
         if self.path in ("/api/update/check", "/api/update/auto", "/api/update/status", "/api/settings/backup"):

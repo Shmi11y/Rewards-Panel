@@ -26,6 +26,19 @@ function browserArgs() {
         ? ['--no-proxy-server'] : [];
 }
 
+function browserProxy() {
+    try {
+        const value = JSON.parse(process.env.REWARDS_BROWSER_PROXY || 'null');
+        if (!value?.url) return undefined;
+        const parsed = new URL(value.url);
+        if (value.port) parsed.port = String(value.port);
+        return {
+            server: `${parsed.protocol}//${parsed.hostname}:${parsed.port || (parsed.protocol === 'https:' ? 443 : 80)}`,
+            ...(value.username && value.password ? {username: value.username, password: value.password} : {})
+        };
+    } catch { return undefined; }
+}
+
 function networkError(error) {
     const message = String(error?.code || '') + ' ' + (error?.message || '');
     if (/\b(?:ERR_PROXY_AUTH_(?:REQUESTED|UNSUPPORTED)|ERR_INVALID_AUTH_CREDENTIALS|407 Proxy Authentication Required)\b/i.test(message)) {
@@ -419,7 +432,7 @@ async function main() {
     try {
         const {chromium} = require(path.join(__dirname, '..', 'app', 'node_modules', 'patchright'));
         const executablePath = process.argv[2];
-        const options = {headless: true, timeout: 7000, args: browserArgs()};
+        const options = {headless: true, timeout: 7000, args: browserArgs(), ...(browserProxy() ? {proxy: browserProxy()} : {})};
         if (executablePath) {
             try {
                 browser = await chromium.launch({...options, executablePath});
@@ -444,4 +457,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = {readDashboard, readRewardsBalance, readSessions, confirmRewards, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, networkError, transientRead};
+module.exports = {readDashboard, readRewardsBalance, readSessions, confirmRewards, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead};

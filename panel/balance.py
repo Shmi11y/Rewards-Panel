@@ -165,9 +165,14 @@ def save(data: Path, email: str, points: int, at: float, source: str) -> None:
             WHERE excluded.at >= balances.at""", (email.casefold(), points, at, source))
 
 
-def browser_env(data: Path, browser_root: Path) -> dict:
+def browser_env(data: Path, browser_root: Path, proxy: dict | None = None) -> dict:
     """Use the explicit browser preference only for the isolated child process."""
     env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(browser_root), REWARDS_BROWSER_DIRECT="0")
+    if isinstance(proxy, dict) and proxy.get("url"):
+        env["REWARDS_BROWSER_PROXY"] = json.dumps({
+            "url": str(proxy.get("url") or ""), "port": proxy.get("port") or 0,
+            "username": str(proxy.get("username") or ""), "password": str(proxy.get("password") or "")
+        }, ensure_ascii=True)
     if os.name == "nt":
         try:
             prefs = json.loads((data / "prefs.json").read_text(encoding="utf-8"))
@@ -175,13 +180,15 @@ def browser_env(data: Path, browser_root: Path) -> dict:
             prefs = {}
         if isinstance(prefs, dict) and prefs.get("browserDirect") is True:
             env["REWARDS_BROWSER_DIRECT"] = "1"
+            env.pop("REWARDS_BROWSER_PROXY", None)
             for key in list(env):
                 if key.lower() in {"http_proxy", "https_proxy", "all_proxy"}:
                     del env[key]
     return env
 
 
-def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) -> int:
+def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path,
+         proxy: dict | None = None) -> int:
     if not db.is_file():
         raise SyncError("missing")
     with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
@@ -202,7 +209,7 @@ def read(db: Path, email: str, *, root: Path, data: Path, browser_root: Path) ->
         raise SyncError("component")
     paths = run_history.windows_browser_paths() if os.name == "nt" else {}
     channel = run_history.engine_browser_channel(data, paths)
-    env = browser_env(data, browser_root)
+    env = browser_env(data, browser_root, proxy)
     try:
         # On Windows, a child keeping an output pipe open can block timeout cleanup.
         with TemporaryFile(mode="w+b") as output:

@@ -54,7 +54,7 @@ jobs:
             browser-assistant/LICENSE.txt docs/octicons-MIT-LICENSE.txt docs/upstream-MIT-LICENSE.txt \
             install-linux.sh launch-linux.sh tools/patch-patchright.cjs tools/engine-deps.cjs tools/engine-package.json tools/engine-package-lock.json panel assets \
             account_holds.py windows_notifications.py run_history.py scheduler.py \
-            task-data.cjs task-network.cjs run-events.cjs account-guard.cjs login.js app browser
+            task-data.cjs task-network.cjs task-ip.cjs run-events.cjs account-guard.cjs login.js app browser
       - name: Test the extracted Linux archive
         shell: bash
         run: |

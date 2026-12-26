@@ -19,7 +19,7 @@ const ROOT = process.env.REWARDS_APP_ROOT || path.resolve(__dirname);
 const DATA_DIR = process.env.REWARDS_DATA_DIR || path.join(ROOT, 'data');
 const PATCHRIGHT = path.join(ROOT, 'app', 'node_modules', 'patchright');
 const { chromium } = require(PATCHRIGHT);
-const { readDashboard, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, networkError, transientRead } = require('./panel/balance-browser.cjs');
+const { readDashboard, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead } = require('./panel/balance-browser.cjs');
 
 const DB_PATH = path.join(DATA_DIR, 'sessions', 'sessions.db');
 
@@ -87,6 +87,7 @@ async function main() {
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     args: ['--disable-blink-features=AutomationControlled', '--no-first-run', '--no-default-browser-check', ...browserArgs()],
+    ...(browserProxy() ? {proxy: browserProxy()} : {}),
   };
   const candidates = process.platform === 'win32'
     ? [...new Set([channel, 'msedge', 'chrome', 'chromium'].filter(c => ['msedge', 'chrome', 'chromium'].includes(c)))]

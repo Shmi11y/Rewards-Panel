@@ -499,6 +499,14 @@
   .heading{justify-content:space-between;gap:12px;padding:20px 5px 24px;min-height:112px;flex-wrap:wrap}
   h1{font-size:33px;line-height:1.3;letter-spacing:-.8px;font-weight:700}
   .overview-meta{color:var(--muted);margin-top:5px;font-size:13px;flex-wrap:wrap}
+  .task-ip{display:inline-flex;align-items:center;gap:6px;margin-left:8px;padding:3px 10px;border:1px solid var(--line2);
+    border-radius:999px;background:linear-gradient(145deg,var(--silver),transparent 78%),var(--neutral);
+    box-shadow:inset 0 1px 0 var(--glint);color:var(--muted);font-size:11.5px;line-height:1.35;vertical-align:middle;
+    max-width:min(48vw,360px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .task-ip::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 15%,transparent)}
+  .task-ip[data-state=loading]::before{background:var(--accent);box-shadow:0 0 0 3px var(--accentS);animation:ipPulse 1.2s ease-in-out infinite}
+  .task-ip[data-state=error]::before{background:var(--amber);box-shadow:0 0 0 3px color-mix(in srgb,var(--amber) 15%,transparent)}
+  @keyframes ipPulse{50%{opacity:.35;transform:scale(.7)}}
   .overview-meta span:not(:empty)+span:not(:empty):before{content:"·";margin:0 8px}
   .page-actions{gap:12px;flex-wrap:wrap}
   .task-action,.account-picker{height:44px;border-radius:999px}
@@ -1035,7 +1043,7 @@
       <div class="heading">
         <div>
           <h1 id="pageTitle">积分总览</h1>
-          <div class="overview-meta"><span id="dot" class="dot"></span><span id="stateText">连接中</span><span id="modeLabel"></span><span id="syncLabel"></span></div>
+          <div class="overview-meta"><span id="dot" class="dot"></span><span id="stateText">连接中</span><span id="modeLabel"></span><span id="syncLabel"></span><span id="taskIp" class="task-ip" hidden aria-live="polite"></span></div>
         </div>
         <div class="page-actions">
           <div class="account-picker"><span id="avatar" aria-hidden="true"></span>
@@ -2008,6 +2016,39 @@ function renderTaskControls(mode=STATUS?.schedule?.participation,running=['proce
     const label=showStop?$('btnStopLabel'):$('btnRunLabel');
     playOnce(label,[{opacity:.25,transform:'translateY(4px)'},{opacity:1,transform:'none'}],210);
   }
+}
+
+function renderTaskIp(info){
+  const el=$('taskIp');
+  const running=STATUS?.running && ['process','task'].includes(STATUS?.runningBy);
+  if(!running || !info){ el.hidden=true; el.removeAttribute('data-state'); el.textContent=''; el.removeAttribute('title'); return; }
+  el.hidden=false;
+  el.dataset.state=info.state||'ready';
+  if(info.ok && info.ip){
+    el.textContent='出口 IP · '+info.ip+(info.account?' · '+info.account:'');
+    el.title='当前任务实际使用的公共出口 IP'+(info.account?'，当前账号：'+info.account:'');
+  }else if(info.state==='loading' || info.state==='checking'){
+    el.textContent='出口 IP · 检测中…';
+    el.title='正在读取当前任务实际使用的公共出口 IP';
+  }else{
+    el.textContent='出口 IP · 暂不可用';
+    el.title=info.msg||'暂时无法读取当前任务实际使用的公共出口 IP';
+  }
+}
+
+function refreshTaskIp(status=STATUS){
+  const active=status?.progress?.accounts?.find(row=>row.status==='started');
+  const key=[status?.latestRun?.id||'',active?.email||''].join(':');
+  const running=status?.running && ['process','task'].includes(status?.runningBy);
+  if(!running){ renderTaskIp(null); taskIpKey=''; return; }
+  if(status?.taskIp) renderTaskIp(status.taskIp);
+  if(taskIpRequest || (key===taskIpKey && Date.now()-taskIpAt<30000)) return;
+  taskIpKey=key; taskIpAt=Date.now(); renderTaskIp({state:'loading'});
+  taskIpRequest=fetch('/api/network/ip',{cache:'no-store',signal:AbortSignal.timeout(14000)})
+    .then(response=>response.json().then(data=>({response,data})))
+    .then(({response,data})=>renderTaskIp(response.ok?data:{state:'error',msg:data.msg}))
+    .catch(error=>renderTaskIp({state:'error',msg:error?.name==='TimeoutError'?'读取出口 IP 超时':'暂时无法读取出口 IP'}))
+    .finally(()=>{ taskIpRequest=null; });
 }
 
 function renderParticipation(schedule,running){
@@ -4635,7 +4676,7 @@ async function openRewardsPage(event,page){
 
 $('redeemRewards').onclick=event=>openRewardsPage(event,'redeem');
 
-let startupHandled=false, statusRequest=null;
+let startupHandled=false, statusRequest=null, taskIpRequest=null, taskIpKey='', taskIpAt=0;
 function refreshStatus(){
   if(!statusRequest) statusRequest=readPanelStatus().finally(()=>{statusRequest=null;});
   return statusRequest;
@@ -4706,6 +4747,7 @@ async function readPanelStatus(){
     renderRunProgress(d.progress);
     notifyRunFinished(d.latestRun);
     renderHome(d); renderAccounts(d.accounts,d.running); renderDetail(d); renderEnv(d);
+    renderTaskIp(d.taskIp); refreshTaskIp(d);
     if(!SCH_DIRTY) renderSchedule(d.schedule);
     if(PAGE==='logs') loadLogs();
     if(PAGE==='history' && $('pointsDetail').open && Date.now()-LAST_DETAIL > 8000) loadDetail();
