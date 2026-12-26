@@ -4,7 +4,7 @@ Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定�
 
 ## 下载 v1.0.2
 
-[查看 1.0.2 更新说明](docs/releases/v1.0.1.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.2)
+[查看 1.0.2 更新说明](docs/releases/v1.0.2.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.2)
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
