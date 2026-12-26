@@ -931,6 +931,16 @@
     .metric .stat-icon{height:37px;width:37px}
     .dashboard .card,.recent-list{padding:18px}
   }
+  /* Keep the desktop top bar readable before the mobile navigation breakpoint. */
+  @media (max-width:1200px) and (min-width:731px){
+    header{grid-template-columns:auto minmax(0,1fr) auto;gap:8px;padding-inline:18px}
+    .brand{gap:8px;font-size:18px}
+    nav{min-width:0;gap:0;padding:4px}
+    .navitem{min-width:0;padding-inline:10px;font-size:13px;gap:5px}
+    .toptools{gap:4px}
+    .toptools .utility-btn{width:38px;height:38px}
+    .vsep{margin-inline:2px}
+  }
   @media(max-width:1030px){
     .brand b{display:none}
     .toptools{gap:6px}
@@ -943,6 +953,10 @@
     nav{justify-content:center}
     .winbar{padding-left:5px;margin-left:2px}
     .recent-line{padding-inline:5px;gap:6px}
+  }
+  @media (max-width:1060px) and (min-width:731px){
+    .navitem{padding-inline:8px;font-size:12.5px}
+    .toptools .utility-btn{width:35px;height:35px}
   }
   @media(max-width:885px){
     .navitem>svg{display:none}
@@ -1302,8 +1316,8 @@
               </div>
             </div>
             <div class="swatches" role="group" aria-label="界面风格">
-              <button class="swatch" data-style="liquid" aria-pressed="true"><img alt=""><span>液态玻璃</span></button>
-              <button class="swatch" data-style="minimal" aria-pressed="false"><img alt=""><span>简约</span></button>
+              <button class="swatch" data-style="minimal" aria-pressed="true"><img alt=""><span>简约</span></button>
+              <button class="swatch" data-style="liquid" aria-pressed="false"><img alt=""><span>液态玻璃</span></button>
             </div>
             <div id="windowPreferences" class="pref-line" hidden>
               <h2><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M2 10h20M6 7h.1M9 7h.1"/></svg><label for="closeBehavior">关闭窗口时</label></h2>

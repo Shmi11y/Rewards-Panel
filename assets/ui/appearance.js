@@ -9,7 +9,7 @@ const panelGlass = (() => {
   const groups = ['header nav','#configList','#aboutList','#trendRange','#appearance','#segMode'];
   const mounted = new Map();
   let frame = 0;
-  let mode = 'light', finish = 'liquid';
+  let mode = 'light', finish = 'minimal';
   const normalizeFinish = value => value === 'minimal' ? 'minimal' : 'liquid';
   const isDark = () => mode === 'auto' ? system.matches : mode === 'dark';
   try {

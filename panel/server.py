@@ -83,7 +83,7 @@ SESSION_DB = DATA_DIR / "sessions" / "sessions.db"
 CONFIG_FILE = DATA_DIR / "config.json"
 PREFS_FILE = DATA_DIR / "prefs.json"
 PREF_CHOICES = {"theme": ("light", "dark", "auto"), "finish": ("liquid", "minimal")}
-PREFS_DEFAULT = {"theme": "light", "finish": "liquid", "onlyActive": False, "keepInTray": True,
+PREFS_DEFAULT = {"theme": "light", "finish": "minimal", "onlyActive": False, "keepInTray": True,
                  "askOnClose": False, "systemNotifications": True}
 _prefs_lock = threading.RLock()
 _schedule_lock = threading.Lock()
@@ -250,7 +250,13 @@ def _read_prefs() -> dict:
 def get_prefs() -> dict:
     with _prefs_lock:
         stored = _read_prefs()
+        # Keep the former glass default for existing preference files created
+        # before the minimal theme became the default. New installs use the
+        # current default without rewriting user preferences on read.
+        finish_default = "liquid" if PREFS_FILE.exists() and "finish" not in stored else PREFS_DEFAULT["finish"]
         prefs = {key: stored.get(key, default) for key, default in PREFS_DEFAULT.items()}
+        if "finish" not in stored:
+            prefs["finish"] = finish_default
         for key, choices in PREF_CHOICES.items():
             if prefs[key] not in choices:
                 prefs[key] = PREFS_DEFAULT[key]

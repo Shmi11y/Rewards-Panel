@@ -48,7 +48,7 @@ os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "browser"))
 PORT = int(os.environ.get("REWARDS_PORT", "8765"))
 URL = f"http://127.0.0.1:{PORT}"
 TITLE = "Rewards"
-DEFAULT_SIZE = (1320, 900)
+DEFAULT_SIZE = (1440, 900)
 MIN_SIZE = (1040, 700)
 ICO = ROOT / "assets" / "icon.ico"
 PNG = ROOT / "assets" / "icon.png"

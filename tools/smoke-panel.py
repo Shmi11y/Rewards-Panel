@@ -150,7 +150,7 @@ def main():
         return
 
     prefs = api("/api/prefs")
-    assert prefs["finish"] == "liquid"
+    assert prefs["finish"] == "minimal"
     assert prefs["taskDirect"] is False
     assert prefs["systemNotifications"] is True and not prefs["askOnClose"]
     assert not api("/api/prefs", {"askOnClose": "false"})["ok"]
