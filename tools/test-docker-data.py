@@ -21,6 +21,12 @@ def check(data: Path) -> None:
     time.tzset()
     env = dict(os.environ, REWARDS_DATA_DIR=str(data), REWARDS_PORT="24876",
                REWARDS_DISABLE_NATIVE_NOTIFICATIONS="1", PYTHONDONTWRITEBYTECODE="1")
+    # Simulate a cold start beyond the old four-second cutoff while still using real Xvfb.
+    display = data / "test-bin" / "Xvfb"
+    display.parent.mkdir()
+    display.write_text('#!/bin/sh\nsleep 5\nexec /usr/bin/Xvfb "$@"\n', encoding="utf-8")
+    display.chmod(0o700)
+    env["PATH"] = str(display.parent) + os.pathsep + env["PATH"]
     default = Path("data")
     before = set(default.iterdir())
     assert not before - {default / ".keep"}, "Expected a fresh container"
@@ -32,8 +38,9 @@ def check(data: Path) -> None:
             client.request("POST" if body else "GET", "/api/" + path, json.dumps(body) if body else None,
                            {"Cookie": "rw_token=" + token.read_text().strip(), "Content-Type": "application/json"})
             response = client.getresponse()
-            assert response.status == 200, (path, response.status)
-            return json.loads(response.read())
+            payload = json.loads(response.read())
+            assert response.status == 200, (path, response.status, payload.get("msg"))
+            return payload
 
     try:
         for _ in range(200):
@@ -50,6 +57,14 @@ def check(data: Path) -> None:
         for link, folder in (("logs", "panel-logs"), ("app/logs", "engine-logs"), ("app/diagnostics", "diagnostics")):
             assert Path(link).is_dir() and Path(link).samefile(data / folder), link
         assert api("participation", {"mode": "reminder"})["ok"]
+        # A writer must not block panel polling or leak an uncommitted reminder.
+        with closing(sqlite3.connect(data / "runs.sqlite3")) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            writer.execute("INSERT INTO runs (source, started_at, status, runner_pid) "
+                           "VALUES ('manual', ?, 'reminded', 0)", (time.time(),))
+            assert api("runs")["runs"] == []
+            assert api("status")["schedule"]["mode"] == "manual"
+            writer.rollback()
         slots = ["23:59", "00:00"]
         assert api("schedule", {"mode": "daily", "times": slots})["daemonAlive"]
         assert api("schedule")["participation"] == "reminder"
@@ -70,7 +85,7 @@ def check(data: Path) -> None:
         assert len(list((data / "panel-logs").glob("task-*.out"))) == 2
         assert set(default.iterdir()) == before, "Custom paths wrote into the default data directory"
         assert api("schedule", {"mode": "manual"})["ok"]
-        print("PASS custom paths, two on-time reminders across midnight, no engine, default data untouched")
+        print("PASS delayed Xvfb, concurrent reads, custom paths, two on-time reminders across midnight, no engine, default data untouched")
     finally:
         process.terminate()
         process.wait(timeout=10)

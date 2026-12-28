@@ -13,13 +13,14 @@ if [[ ${REWARDS_CONTAINER:-} == 1 ]]; then
     fi
     export DISPLAY=:99
     Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac &
-    for attempt in {1..40}; do
-        if [[ -S /tmp/.X11-unix/X99 ]]; then
-            break
-        fi
+    xvfb_pid=$!
+    # A cold Docker Desktop VM can take several seconds to create the X11 socket.
+    for attempt in {1..150}; do
+        kill -0 "$xvfb_pid" 2>/dev/null || { echo "无法启动容器图形会话" >&2; exit 1; }
+        [[ -S /tmp/.X11-unix/X99 ]] && break
         sleep .1
     done
-    [[ -S /tmp/.X11-unix/X99 ]] || { echo "无法启动容器图形会话" >&2; exit 1; }
+    [[ -S /tmp/.X11-unix/X99 ]] || { echo "等待容器图形会话启动超时" >&2; exit 1; }
 else
     if [[ ! -f app/dist/index.js || ! -d browser ]]; then
         echo "首次使用请先运行 bash install-linux.sh --with-deps" >&2

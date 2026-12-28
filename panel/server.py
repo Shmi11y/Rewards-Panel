@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
 from datetime import datetime
 from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlsplit
@@ -2361,9 +2362,22 @@ def prepare_backend() -> None:
 
 
 def main() -> None:
-    prepare_backend()
-    address = "0.0.0.0" if CONTAINER else "127.0.0.1"
-    with ThreadingHTTPServer((address, PORT), Handler) as server:
+    with ExitStack() as resources:
+        if CONTAINER and TOKEN:
+            # Let polling read the last committed snapshot while the scheduler writes.
+            # Keep the connection idle so the last request closing its connection
+            # doesn't trigger a checkpoint and teardown on every poll.
+            try:
+                history = sqlite3.connect(DATA_DIR / "runs.sqlite3", timeout=5)
+                resources.callback(history.close)
+                wal = history.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+            except sqlite3.OperationalError:
+                wal = False
+            if not wal:
+                print("运行记录无法启用 WAL，保留原日志模式。并发查询时可能需要等待写入完成。", file=sys.stderr)
+        prepare_backend()
+        address = "0.0.0.0" if CONTAINER else "127.0.0.1"
+        server = resources.enter_context(ThreadingHTTPServer((address, PORT), Handler))
         server.serve_forever()
 
 

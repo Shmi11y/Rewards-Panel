@@ -35,6 +35,70 @@ const responses = {
     '/api/ui':{ok:true}, '/api/notifications':{notifications:[],unread:0,muted:[]},
 };
 
+async function testGlass(page) {
+    const surface = selector => page.$eval(selector, async el => {
+        // Reduced motion still leaves a short CSS transition until the next paint.
+        await Promise.allSettled(el.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished));
+        const style = getComputedStyle(el);
+        return [style.backgroundColor, style.backgroundImage];
+    });
+    const transparent = 'rgba(0, 0, 0, 0)';
+    const checkOpaque = async selector => {
+        const [color, image] = await surface(selector);
+        assert.match(color, /^rgb\(/, selector + ' should be opaque');
+        assert.equal(image, 'none', selector + ' should have a solid fill');
+    };
+    await page.click('#configList [data-nav=general]');
+    await page.click('.swatch[data-style=liquid]');
+    await page.waitForSelector('html[data-finish=liquid]');
+    await checkOpaque('#app');
+    await page.addScriptTag({content:`
+        window.pywebview = {api:{set_backdrop:async (dark, enabled) => enabled}};
+        window.dispatchEvent(new Event('pywebviewready'));
+    `});
+    for (const mode of ['light', 'dark']) {
+        if (mode === 'dark') await page.click('#appearance [data-theme=dark]');
+        await page.waitForSelector(`html.native-glass[data-theme=${mode}]`);
+        for (const selector of ['html', 'body', '#app']) {
+            assert.deepEqual(await surface(selector), [transparent, 'none'], mode + ' ' + selector);
+        }
+        // Chromium can paint a dark root canvas even with transparent CSS backgrounds.
+        assert.notEqual(await page.$eval('html', el => getComputedStyle(el).colorScheme), 'dark');
+        assert.equal(await page.$eval('body', el => getComputedStyle(el).colorScheme), mode);
+        // The status line has no card behind it. It needs the title's contrast.
+        const titleColor = await page.$eval('#pageTitle', el => getComputedStyle(el).color);
+        for (const selector of ['.brand b', '#pageTitle', '#stateText', '#syncLabel']) {
+            assert.equal(await page.$eval(selector, el => getComputedStyle(el).textShadow), 'none', selector);
+        }
+        for (const selector of ['#stateText', '#syncLabel']) {
+            assert.equal(await page.$eval(selector, el => getComputedStyle(el).color), titleColor, selector);
+        }
+        const [color, image] = await surface('#btnRun');
+        assert.match(color, /^rgba\(/, 'translucent start button');
+        assert.match(image, /gradient/, 'glass highlights');
+    }
+    const cdp = await page.context().newCDPSession(page);
+    const solidModes = [
+        ['prefers-reduced-transparency', 'reduce'], ['prefers-contrast', 'more'], ['forced-colors', 'active'],
+    ];
+    for (const [name, value] of solidModes) {
+        await cdp.send('Emulation.setEmulatedMedia', {features:[{name,value}]});
+        await page.waitForSelector('html:not(.native-glass)');
+        for (const selector of ['#app', '#btnRun', '.metric', '.trend-card', '.general-layout .card',
+            '#trendRange', '#appearance', '#appearance [aria-pressed=true]', '#segMode', '#segProfile', '#segPace']) {
+            await checkOpaque(selector);
+        }
+        for (const selector of ['.dlg', '#feedbackDialog', '.mask']) {
+            assert.equal(await page.$eval(selector, el => getComputedStyle(el).backdropFilter), 'none', selector);
+        }
+        await cdp.send('Emulation.setEmulatedMedia', {features:[]});
+        await page.waitForSelector('html.native-glass');
+    }
+    await page.click('.swatch[data-style=minimal]');
+    await page.waitForSelector('html[data-finish=minimal]:not(.native-glass)');
+    await cdp.detach();
+}
+
 async function test(page) {
     const errors = [], failures = [];
     let scheduleBody, refusePrefs = false, holdSave, saveCount=0, failReload=false;
@@ -168,9 +232,11 @@ async function test(page) {
     await click('#onlyActive');
     await visible('#toast:has-text("保存开关失败")');
     check(!(await page.isChecked('#onlyActive')) && (await text('#toast')).includes('保存开关失败'),'preference rollback');
+    refusePrefs=false;
+    await testGlass(page);
     assert.deepEqual(errors,[]);
     assert.deepEqual(failures,[]);
-    console.log('PASS panel accounts, history, log filters and export, schedules, settings and delayed writes');
+    console.log('PASS panel accounts, history, log filters and export, schedules, settings, delayed writes and glass surfaces');
 }
 
 (async()=>{

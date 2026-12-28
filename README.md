@@ -2,26 +2,26 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v1.0.6
+## 下载 v1.0.7
 
-[查看 1.0.6 更新说明](docs/releases/v1.0.6.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.6)
+[查看 1.0.7 更新说明](docs/releases/v1.0.7.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.7)
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.6/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.6/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.6/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.7/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.7/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.7/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### 主题对比
 
 | 简约（默认） | 液态玻璃 |
 | :---: | :---: |
-| [<img src="docs/home-minimal.png" width="680" alt="简约主题的积分总览，白色卡片配细边框">](docs/home-minimal.png) | [<img src="docs/liquid-overview.png" width="680" alt="液态玻璃主题的积分总览，半透明卡片和蓝青色弧光背景">](docs/liquid-overview.png) |
+| [<img src="docs/home-minimal.png" width="680" alt="简约主题的积分总览，白色卡片配细边框">](docs/home-minimal.png) | [<img src="docs/liquid-overview.png" width="680" alt="液态玻璃主题的积分总览，雾透卡片和液态玻璃按钮">](docs/liquid-overview.png) |
 | 纯色背景，细边框分区 | 半透明卡片，导航和按钮带有折射效果 |
 
 在 **配置 → 通用设置 → 外观** 切换主题。两种主题都支持白天、黑夜和跟随系统。点击图片可查看原图。
 
-预览使用演示数据。桌面版液态玻璃的实际效果会随系统透明设置和窗口后方的内容变化。[查看液态玻璃配置页](#液态玻璃配置页)
+预览使用演示数据，液态玻璃以中性底色模拟窗口后方的颜色。桌面实际效果随系统透明设置和窗口后方的内容变化。[查看液态玻璃配置页](#液态玻璃配置页)
 
 ### Windows 启动
 
@@ -116,11 +116,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v1.0.0 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v1.0.0.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v1.0.7 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v1.0.7.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:1.0.0 rewards-panel:local
+   docker tag rewards-panel:1.0.7 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -129,7 +129,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 也可完整解压源码包，运行 `docker compose up -d --build` 自行构建。升级前结束任务，在原 Compose 目录加载并启动新版镜像，以继续使用现有数据卷。请勿使用 `docker compose down -v` 或删除数据卷。
 
-默认数据保存在 `rewards-data` 命名卷中。若要使用宿主机上的自定义数据目录，可先停止并备份原数据，再把 Compose 卷映射改为 `/path/to/rewards-data:/opt/rewards/data`，并确保容器内 UID 1000 的 `node` 用户可以读写该目录。若要同时改变容器内路径，例如改为 `/srv/rewards`，请在服务的 `environment` 中设置 `REWARDS_DATA_DIR: /srv/rewards`，并把挂载目标也改为 `/srv/rewards`。停机后将旧数据完整复制到新卷或目录，保留隐藏文件和权限。令牌位于新目录的 `.api-token`。确认账号和定时计划正常后再处理旧备份。不要把新目录挂到原数据目录内。Linux 与 Docker 的数据目录依赖系统文件权限保护，账号会话应按敏感数据保管。
+默认数据保存在 `rewards-data` 命名卷中。若要使用宿主机上的自定义数据目录，可先停止并备份原数据，再把 Compose 卷映射改为 `/path/to/rewards-data:/opt/rewards/data`，并确保容器内 UID 1000 的 `node` 用户可以读写该目录。若要同时改变容器内路径，例如改为 `/srv/rewards`，请在服务的 `environment` 中设置 `REWARDS_DATA_DIR: /srv/rewards`，并把挂载目标也改为 `/srv/rewards`。先停止容器，再将旧数据完整复制到新卷或目录，保留隐藏文件、权限和 SQLite 的配套日志文件。令牌位于新目录的 `.api-token`。确认账号和定时计划正常后再处理旧备份。不要把新目录挂到原数据目录内。Linux 与 Docker 的数据目录依赖系统文件权限保护，账号会话应按敏感数据保管。
 
 ## 从旧版覆盖升级
 
@@ -295,7 +295,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 [对比液态玻璃和简约主题](#主题对比)
 
-简约是默认主题，升级会保留已选择的外观。液态玻璃在桌面和浏览器中都使用静态弧光背景。Windows 11 22H2 及以上版本在系统允许时还会透出窗口后方的颜色。启用「减少透明度」或高对比度时，面板会关闭玻璃模糊和折射。旧版备份没有界面风格字段，导入时保留当前风格。
+简约是默认主题，升级会保留已选择的外观。液态玻璃没有内置背景图。Windows 11 22H2 及以上版本开启系统透明效果后，桌面面板使用原生亚克力材质，窗口后方的颜色会透过雾面玻璃。按钮带有边缘高光、局部折射和按压反馈。浏览器或无法启用原生材质的桌面环境使用中性纯色底。启用「减少透明度」或高对比度时，面板会关闭玻璃模糊和折射。旧版备份没有界面风格字段，导入时保留当前风格。
 
 「导出设置」保存 JSON 备份，只包含任务设置、定时计划和界面偏好。账号、密码、登录会话和运行记录留在本机。「导入设置」会在确认后覆盖备份中的设置，并按导入后的计划配置自动运行。
 
