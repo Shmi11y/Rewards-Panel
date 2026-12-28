@@ -1846,13 +1846,15 @@
     <label>问题类型
       <select id="feedbackType">
         <option>任务失败</option><option>登录问题</option><option>余额问题</option>
-        <option>定时计划</option><option>油猴模式</option><option>界面问题</option><option>其他</option>
+        <option>定时计划</option><option>油猴模式</option><option>界面问题</option><option>功能建议</option><option>其他</option>
       </select>
     </label>
     <label>实际结果<textarea id="feedbackDescription" required maxlength="1200" placeholder="发生了什么？"></textarea></label>
     <label>复现步骤<textarea id="feedbackSteps" maxlength="1200" placeholder="1. …&#10;2. …&#10;3. …"></textarea></label>
     <label>期望结果<input class="fin" id="feedbackExpected" maxlength="450"></label>
-    <label>运行编号（可选）<input class="fin" id="feedbackRunId" inputmode="numeric" pattern="[1-9][0-9]{0,17}" placeholder="例如 42"></label>
+    <label>运行编号（可选）<input class="fin" id="feedbackRunId" list="feedbackRecent" inputmode="numeric" pattern="[1-9][0-9]{0,17}" placeholder="例如 42"></label>
+    <datalist id="feedbackRecent"></datalist>
+    <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeLog">附上该次运行的脱敏日志（最近 100 行，可在预览中删改）</label>
     <div class="inline">
       <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeReport">附上脱敏诊断摘要（含本机最近一次余额同步异常）</label>
       <button class="primary" id="prepareFeedback" type="submit">预览反馈</button>
@@ -1862,6 +1864,15 @@
   <div id="feedbackPreview" class="card-actions" hidden>
     <label for="feedbackDraft" class="k">反馈正文，可在这里删除个人信息或补充已脱敏的错误片段</label>
     <textarea class="fin" id="feedbackDraft"></textarea>
+    <div id="feedbackLogBox" hidden>
+      <label class="k" for="feedbackLog">运行日志附件 · 请检查账号、地址和凭据，清空即可移除</label>
+      <textarea class="fin" rows="7" id="feedbackLog" spellcheck="false"></textarea>
+    </div>
+    <div class="feedback-actions">
+      <label class="chk"><input type="checkbox" id="hubConsent">我已检查正文，同意将正文、所选附件、问题类型、版本和平台发送至 Shmi1y 反馈中心（Rewards）</label>
+      <button class="primary" id="hubSend" disabled>提交到反馈中心</button>
+    </div>
+    <p class="sub" role="status" id="hubResult"></p>
     <p class="sub" id="feedbackHandoff" role="status"></p>
     <div class="feedback-actions">
       <button class="ghost" id="copyFeedback">复制正文</button>
@@ -3249,10 +3260,11 @@ async function showRunLog(run, summary){
   details.hidden=true;
   details.open=!issue;
   output.textContent='';
-  $('runSupportActions').hidden=!issue;
+  $('runSupportActions').hidden=false;
+  $('runSupportFeedback').textContent=issue?'反馈此问题':'反馈本次运行';
   $('runSupportFeedback').onclick=()=>{
     dialog.close();
-    openFeedback(String(id),run.script?'油猴模式':run.status==='needs_login'?'登录问题':'任务失败');
+    openFeedback(String(id),!issue?'其他':run.script?'油猴模式':run.status==='needs_login'?'登录问题':'任务失败');
   };
   dialog.showModal();
   try{
@@ -4192,9 +4204,17 @@ $('saveDiagnostics').onclick=()=>{
 const FEEDBACK_ISSUE_URL='https://github.com/Shmi11y/Rewards-Panel/issues/new';
 let feedbackRequest=0;
 let feedbackEmail='';
+function resetHubConsent(){
+  $('hubConsent').checked=false;
+  $('hubSend').disabled=true;
+  $('hubResult').textContent='';
+}
 function resetFeedbackPreview(){
+  resetHubConsent();
   feedbackRequest++;
   $('prepareFeedback').disabled=false;
+  $('feedbackLog').value='';
+  $('feedbackLogBox').hidden=true;
   $('feedbackPreview').hidden=true;
   $('feedbackStatus').textContent='';
 }
@@ -4202,6 +4222,12 @@ function openFeedback(runId='',type='任务失败'){
   const dialog=$('feedbackDialog');
   if(dialog.open) return;
   $('feedbackForm').reset();
+  $('feedbackRecent').replaceChildren(...(STATUS?.recentRuns||[]).map(run=>{
+    const option=document.createElement('option');
+    option.value=String(run.id);
+    option.label=new Date(run.startedAt*1000).toLocaleString()+' · '+(RUN_STATUSES[run.status]||run.status);
+    return option;
+  }));
   $('feedbackRunId').value=runId;
   $('feedbackType').value=type;
   $('feedbackIncludeReport').checked=Boolean(runId);
@@ -4261,7 +4287,33 @@ document.addEventListener('click',event=>{
   openFeedback(button.dataset.feedbackRun==='0'?'':button.dataset.feedbackRun,button.dataset.feedbackType);
 });
 $('feedbackForm').oninput=resetFeedbackPreview;
-$('feedbackDraft').oninput=updateFeedbackLinks;
+$('feedbackDraft').oninput=()=>{ resetHubConsent(); updateFeedbackLinks(); };
+$('feedbackLog').oninput=resetHubConsent;
+$('hubConsent').onchange=()=>{ $('hubSend').disabled=!$('hubConsent').checked; };
+$('hubSend').onclick=async()=>{
+  const consent=$('hubConsent'), send=$('hubSend'), draft=$('feedbackDraft'), result=$('hubResult');
+  if(!consent.checked || send.disabled) return;
+  const locked=[...$('feedbackForm').elements,consent,$('feedbackDialog').querySelector('form[method=dialog] button')];
+  const preventClose=event=>event.preventDefault();
+  $('feedbackDialog').addEventListener('cancel',preventClose);
+  locked.forEach(el=>el.disabled=true);
+  send.disabled=draft.readOnly=$('feedbackLog').readOnly=true;
+  result.textContent='正在提交…';
+  try{
+    const response=await post('/api/feedback/submit',{
+      description:draft.value,runLog:$('feedbackLog').value,type:$('feedbackType').value,consent:consent.checked
+    },AbortSignal.timeout(15000));
+    if(response.description){ $('feedbackLog').value=response.runLog||''; draft.value=response.description; updateFeedbackLinks(); }
+    result.textContent=response.ok ? '已提交至 Rewards，请保存回执码 '+response.ticketCode
+      : response.msg || '未能确认提交结果，请保留正文。';
+  }catch{
+    result.textContent='未能确认提交结果，请保留正文，稍后再试。';
+  }finally{
+    locked.forEach(el=>el.disabled=false);
+    $('feedbackDialog').removeEventListener('cancel',preventClose);
+    consent.checked=draft.readOnly=$('feedbackLog').readOnly=false;
+  }
+};
 $('feedbackForm').onsubmit=async event=>{
   event.preventDefault();
   const actual=$('feedbackDescription').value.trim();
@@ -4272,7 +4324,13 @@ $('feedbackForm').onsubmit=async event=>{
   }
   resetFeedbackPreview();
   const request=feedbackRequest;
-  const query=new URLSearchParams({run:$('feedbackRunId').value.trim(),
+  const withLog=$('feedbackIncludeLog').checked;
+  if(withLog&&!$('feedbackRunId').value.trim()){
+    $('feedbackStatus').textContent='请选择或填写运行编号，或取消附上日志。';
+    $('feedbackRunId').focus();
+    return;
+  }
+  const query=new URLSearchParams({run:$('feedbackRunId').value.trim(),log:withLog?'1':'0',
     report:$('feedbackIncludeReport').checked?'1':'0'});
   $('prepareFeedback').disabled=true;
   $('feedbackStatus').textContent='正在整理反馈…';
@@ -4282,6 +4340,7 @@ $('feedbackForm').onsubmit=async event=>{
     const context=await response.json();
     if(request!==feedbackRequest||!$('feedbackDialog').open) return;
     if(context.runMissing) throw new Error('找不到该运行记录。请检查编号，或清空编号后继续。');
+    if(withLog&&!context.runLog) throw new Error('该次运行没有可用的独立日志，请取消附上日志后继续。');
     const run=context.run;
     const browserName=BROWSER_LABELS[run?.script?.browser];
     const lines=[
@@ -4310,7 +4369,12 @@ $('feedbackForm').onsubmit=async event=>{
     }
     if(context.report) lines.push('',context.report.trimEnd());
     feedbackEmail=context.email;
-    $('feedbackDraft').value=lines.join('\n');
+    const preview=await post('/api/feedback/preview',{description:lines.join('\n')},AbortSignal.timeout(5000));
+    if(request!==feedbackRequest||!$('feedbackDialog').open) return;
+    if(!preview.ok) throw new Error(preview.msg||'无法预览反馈');
+    $('feedbackDraft').value=preview.description;
+    $('feedbackLog').value=context.runLog||'';
+    $('feedbackLogBox').hidden=!withLog;
     updateFeedbackLinks();
     $('feedbackPreview').hidden=false;
     $('feedbackStatus').textContent='';

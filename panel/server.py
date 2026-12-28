@@ -11,6 +11,7 @@ Rewards 面板后端（便携版）
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import secrets
@@ -1651,6 +1652,97 @@ def _switch_account(email: str) -> dict:
     return _switch_status(job)
 
 
+FEEDBACK_HOST = "shmi1y-feedback.shmi1y.workers.dev"
+FEEDBACK_TYPES = ("任务失败", "登录问题", "余额问题", "定时计划", "油猴模式", "界面问题", "功能建议", "其他")
+
+
+def feedback_text(text: str) -> str:
+    # Remove the whole remainder of a credentials line, including quoted JSON values.
+    text = re.sub(r"""(?im)(?:api[-_ ]?key|authorization|bearer|cookie|password|passwd|secret|密码|密钥|令牌|"""
+                  r"""session(?:[-_ ]?id)?|token|proxy|代理地址)["']?[ \t]*[:=： \t][^\r\n]*""", "[已隐藏凭据]", text)
+    text = re.sub(r"(?i)(?:https?://|socks5h?://|sk-|gh[pousr]_|github_pat_)\S+", "[已隐藏]", text)
+    text = re.sub(r"(?i)(?<![\w.+%-])[\w.+%-]+@[\w.-]+|(?:\d{1,3}\.){3}\d{1,3}|(?<![\w.-])(?:[\w-]+\.)+[a-z]{2,}(?![\w.-])", "[已隐藏]", text)
+    text = re.sub(r"(?i)(?<![\w:])(?=(?:[a-f0-9]*:){3}|[a-f0-9]*::)(?:[a-f0-9]{0,4}:){2,7}[a-f0-9]{0,4}(?![\w:])", "[已隐藏]", text)
+    text = re.sub(r"(?i)\b[a-z0-9_-]{32,}\b", "[已隐藏]", text)
+    return re.sub(r"(?i)(?:[a-z]:[\\/]|/(?:home|users)/)[^\r\n]*", "[已隐藏路径]", text).strip()
+
+
+def feedback_log(run):
+    try:
+        log = run_history.read_log(DATA_DIR, run, LOG_DIR)
+    except OSError:
+        return ""
+    # Legacy logs mix several runs. Never include them in a ticket.
+    if log["legacy"]:
+        return ""
+    lines = log["text"].splitlines()
+    selected = lines[-100:]
+    if log["firstError"] and log["firstError"] not in "\n".join(selected):
+        selected.insert(0, log["firstError"])
+    result = []
+    remaining = 15000
+    for line in reversed(selected):
+        line = feedback_text(RE_ANSI.sub("", line))
+        line = re.sub(r"\[[^\[\]]+\](?=\s+\[(?:DEBUG|INFO|WARN|ERROR)\])", "[账号]", line)
+        for account in run["accounts"]:
+            alias = account["email"].split("@")[0]
+            if len(alias) >= 3:
+                line = re.sub(re.escape(alias), "[账号]", line, flags=re.I)
+        line = feedback_text(line)
+        if not line:
+            continue
+        if len(line) > 800:
+            line = line[:800] + "…"
+        if len(line) + 1 > remaining:
+            break
+        result.append(line)
+        remaining -= len(line) + 1
+    return "\n".join(reversed(result))
+
+
+def hub_feedback(body, *, preview=False):
+    text = body.get("description") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not text.strip() or len(text) > 32000:
+        return {"ok": False, "msg": "请填写反馈正文，最多 32000 字。"}
+    clean = feedback_text(text)
+    if preview:
+        return {"ok": True, "description": clean}
+    if body.get("consent") is not True or body.get("type") not in FEEDBACK_TYPES:
+        return {"ok": False, "msg": "请确认反馈类型并勾选同意发送。"}
+    log = body.get("runLog", "")
+    if not isinstance(log, str) or len(log) > 16000 or re.search(r"[\ud800-\udfff]", log):
+        return {"ok": False, "msg": "日志附件无效或过长，请精简后重试。"}
+    clean_log = feedback_text(log)
+    if clean != text.strip() or clean_log != log.strip():
+        return {"ok": False, "description": clean, "runLog": clean_log, "msg": "已隐藏疑似敏感信息，请重新检查正文并确认发送。"}
+    if re.search(r"[\ud800-\udfff]", clean) or len(clean.encode("utf-16-le")) > 8000:
+        return {"ok": False, "msg": "正文超过 4000 字，请精简后提交，或保存 TXT。"}
+    platform = "Windows" if WINDOWS else "Docker" if CONTAINER else "Linux"
+    payload = {"appId": "rewards", "kind": "suggestion" if body["type"] == "功能建议" else "bug",
+               "summary": "Rewards · " + body["type"], "description": clean,
+               "source": platform.lower(), "platform": platform, "version": portable_version() or ""}
+    if clean_log:
+        # The hub caps individual diagnostic strings at 4000 UTF-16 units.
+        payload["diagnostics"] = {"runLog": [clean_log[i:i+2000] for i in range(0, len(clean_log), 2000)]}
+    conn = http.client.HTTPSConnection(FEEDBACK_HOST, timeout=10)
+    try:
+        conn.request("POST", "/api/feedback", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        if response.status == 429:
+            return {"ok": False, "msg": "提交过于频繁，请稍后再试或复制正文。"}
+        if response.status == 201:
+            result = json.loads(response.read(8192))
+            if isinstance(result, dict) and result.get("appId") == "rewards":
+                code = result.get("ticketCode")
+                if isinstance(code, str) and re.fullmatch(r"FP-[A-Z0-9]{4}-[A-Z0-9]{4}", code):
+                    return {"ok": True, "ticketCode": code}
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    finally:
+        conn.close()
+    return {"ok": False, "msg": "未能确认提交结果，请保留正文，稍后再试。"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -1782,6 +1874,8 @@ class Handler(BaseHTTPRequestHandler):
             if run:
                 result["run"] = {key: run[key] for key in
                                  ("id", "mode", "startedAt", "source", "status", "scheduleKind", "exitCode", "engineBrowser")}
+                if query.get("log") == ["1"]:
+                    result["runLog"] = feedback_log(run)
                 if run["startupHelp"]:
                     result["run"]["startupFailure"] = run["reason"]
                 if script := run["script"]:
@@ -1956,6 +2050,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route_post(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
+        if self.path in ("/api/feedback/preview", "/api/feedback/submit") and (
+                self.headers.get_content_type() != "application/json" or not 0 < length <= 200_000):
+            self._send(400, b'{"ok":false}', "application/json")
+            return
         if self.path == "/api/settings/backup" and not 0 < length <= BACKUP_MAX_BYTES:
             result = {"ok": False, "msg": "请选择不超过 64 KB 的 JSON 设置备份"}
             self._send(413, json.dumps(result, ensure_ascii=False).encode("utf-8"),
@@ -2151,6 +2249,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = {"ok": True}
                 except OSError:
                     result = {"ok": False, "msg": "直连设置保存失败"}
+        elif self.path in ("/api/feedback/preview", "/api/feedback/submit"):
+            result = hub_feedback(body, preview=self.path.endswith("/preview"))
         elif self.path == "/api/prefs":
             result = set_prefs(body)
         elif self.path == "/api/accounts/bulk":

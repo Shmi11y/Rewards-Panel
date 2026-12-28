@@ -32,6 +32,72 @@ def tearDownModule():
     sandbox.cleanup()
 
 
+class HubFeedbackTests(unittest.TestCase):
+    def test_local_preview_and_reconfirmation(self):
+        body = {"type": "任务失败", "description": (
+            "登录失败\nCookie: abc=secret\nBearer abc\nsession_id=secret\n"
+            "test@example.org https://private.example/abc 192.0.2.1 sk-example ghp_example\n"
+            "C:\\Users\\example\\logs")}
+        with patch.object(server.http.client, "HTTPSConnection") as connect:
+            preview = server.hub_feedback(body, preview=True)
+            self.assertTrue(preview["ok"])
+            for word in ("secret", "abc", "example", "192.0.2.1", "Users"):
+                self.assertNotIn(word, preview["description"])
+            self.assertIn("登录失败", preview["description"])
+            self.assertFalse(server.hub_feedback({**body, "consent": True})["ok"])
+            for consent in (False, "true", 1):
+                self.assertFalse(server.hub_feedback({**body, **preview, "consent": consent})["ok"])
+            self.assertFalse(server.hub_feedback({**body, "consent": True, "description": "字"*4001})["ok"])
+            connect.assert_not_called()
+
+    def test_log_is_scoped_and_optional(self):
+        run = {"id": 7, "accounts": [{"email": "demo@example.org"}]}
+        log = {"legacy": False, "firstError": "Error: network",
+               "text": "old entry\n" + "line\n"*100 +
+                       "12:34:56 [demo] [WARN] MOBILE 192.0.2.2 demo@example.org\n"
+                       "Cookie: secret\nAuthorization: Bearer private\n2001:db8::1"}
+        with patch.object(server.run_history, "read_log", return_value=log) as read:
+            cleaned = server.feedback_log(run)
+            read.assert_called_once_with(server.DATA_DIR, run, server.LOG_DIR)
+            for word in ("demo", "example", "secret", "private", "192.0", "2001:", "old entry"):
+                self.assertNotIn(word, cleaned)
+            self.assertIn("12:34:56", cleaned)
+            self.assertIn("Error: network", cleaned)
+            self.assertEqual(server.feedback_text(cleaned), cleaned)
+            log["legacy"] = True
+            self.assertEqual(server.feedback_log(run), "")
+
+    def test_submission_and_errors(self):
+        body = {"type": "功能建议", "description": "增加筛选", "consent": True, "token": "unrelated"}
+        with patch.object(server.http.client, "HTTPSConnection") as connect:
+            conn = connect.return_value
+            reply = conn.getresponse.return_value
+            reply.status = 201
+            reply.read.return_value = b'{"appId":"rewards","ticketCode":"FP-TEST-1234","token":"private"}'
+            self.assertEqual(server.hub_feedback(body), {"ok": True, "ticketCode": "FP-TEST-1234"})
+            connect.assert_called_once_with("shmi1y-feedback.shmi1y.workers.dev", timeout=10)
+            method, path, raw, headers = conn.request.call_args.args
+            self.assertEqual((method, path), ("POST", "/api/feedback"))
+            self.assertEqual(headers, {"Content-Type": "application/json"})
+            payload = json.loads(raw)
+            self.assertEqual(payload["appId"], "rewards")
+            self.assertEqual(payload["kind"], "suggestion")
+            self.assertEqual(payload["description"], body["description"])
+            self.assertNotIn("token", payload)
+            self.assertNotIn("diagnostics", payload)
+            log = "日志片段 " * 1100
+            self.assertTrue(server.hub_feedback({**body, "runLog": log})["ok"])
+            sent = json.loads(conn.request.call_args.args[2])
+            self.assertEqual("".join(sent["diagnostics"]["runLog"]), log.strip())
+            self.assertFalse(server.hub_feedback({**body, "runLog": "Cookie: secret"})["ok"])
+            self.assertEqual(conn.request.call_count, 2)
+            reply.read.return_value = b'{}'
+            for reply.status in (201, 302, 429, 503):
+                self.assertFalse(server.hub_feedback(body)["ok"])
+            conn.request.side_effect = TimeoutError()
+            self.assertFalse(server.hub_feedback(body)["ok"])
+
+
 class DesktopTests(unittest.TestCase):
     def test_backdrop_only_exposes_window_when_dwm_succeeds(self):
         with patch.object(desktop, "native_glass_supported", return_value=False):

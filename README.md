@@ -2,15 +2,15 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v1.0.3
+## 下载 v1.0.4
 
-[查看 1.0.3 更新说明](docs/releases/v1.0.3.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.3)
+[查看 1.0.4 更新说明](docs/releases/v1.0.4.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.4)
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.3/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.3/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.3/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.4/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.4/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.4/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### 主题对比
 
@@ -399,7 +399,9 @@ Windows 便携包已包含 Python 和 Node.js。首次启动会复用系统已�
 
 1. 写清楚实际发生了什么、如何复现、期望看到什么。需要补充日志时，可在「排查问题」里展开「查看完整日志」。
 2. 如需附加诊断信息，勾选「附上脱敏诊断摘要」，然后点「预览反馈」。应用会带上版本、平台、参与模式和可用的运行信息。分享前请检查正文和截图，删除邮箱、路径、密码、令牌等个人信息。
-3. 复制正文、保存反馈 TXT，或打开 GitHub Issue 草稿。GitHub Issue 公开可见。正文较长时，可复制后粘贴到草稿。也可直接使用仓库的问题模板。[打开问题反馈模板](https://github.com/Shmi11y/Rewards-Panel/issues/new?template=bug_report.md)
+3. 要附上运行日志，可选择最近的运行编号，或从运行记录中进入反馈，勾选「附上该次运行的脱敏日志」。附件仅取该次独立日志最近 100 行，可能补充首条错误，过长时会截短。请检查并删除残留的敏感信息，清空附件即可移除。
+4. 核对预览后，勾选同意并点击「提交到反馈中心」。面板会把正文、所选日志附件、问题类型、版本和平台发送到 Shmi1y 反馈中心的 Rewards 频道。请保存回执码。预览在本机完成，正文超过 4000 字时请先精简。
+5. 也可以复制正文、保存反馈 TXT，或打开 GitHub Issue 草稿。GitHub Issue 公开可见。正文较长时，可复制后粘贴到草稿。也可直接使用仓库的问题模板。[打开问题反馈模板](https://github.com/Shmi11y/Rewards-Panel/issues/new?template=bug_report.md)
 
 反馈邮箱为 **2605155846@qq.com**。在反馈预览中点击「打开邮件草稿」，系统邮件客户端会预填收件人和主题。正文较长时，可用「复制正文」粘贴到邮件中，或把保存的反馈 TXT 加为附件。
 

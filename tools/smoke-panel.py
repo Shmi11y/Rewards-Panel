@@ -151,6 +151,8 @@ def main():
 
     prefs = api("/api/prefs")
     assert prefs["finish"] == "minimal"
+    preview = api("/api/feedback/preview", {"description": "Example user@example.org"})
+    assert preview["ok"] and "example.org" not in preview["description"]
     assert prefs["taskDirect"] is False
     assert prefs["systemNotifications"] is True and not prefs["askOnClose"]
     assert not api("/api/prefs", {"askOnClose": "false"})["ok"]
