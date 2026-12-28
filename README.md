@@ -16,12 +16,12 @@ Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定�
 
 | 简约（默认） | 液态玻璃 |
 | :---: | :---: |
-| [<img src="docs/home-minimal.png" width="680" alt="简约主题的积分总览，白色卡片配细边框">](docs/home-minimal.png) | [<img src="docs/liquid-overview.png" width="680" alt="液态玻璃主题的积分总览，雾透卡片和液态玻璃按钮">](docs/liquid-overview.png) |
+| [<img src="docs/home-minimal.png" width="680" alt="简约主题的积分总览，白色卡片配细边框">](docs/home-minimal.png) | [<img src="docs/liquid-overview-bg.png" width="680" alt="液态玻璃主题的积分总览，彩色桌面背景透过雾透窗口，按钮带有液态玻璃高光">](docs/liquid-overview-bg.png) |
 | 纯色背景，细边框分区 | 半透明卡片，导航和按钮带有折射效果 |
 
 在 **配置 → 通用设置 → 外观** 切换主题。两种主题都支持白天、黑夜和跟随系统。点击图片可查看原图。
 
-预览使用演示数据，液态玻璃以中性底色模拟窗口后方的颜色。桌面实际效果随系统透明设置和窗口后方的内容变化。[查看液态玻璃配置页](#液态玻璃配置页)
+预览使用演示数据，液态玻璃截图加入彩色桌面背景来展示窗口透光、雾面层次和边缘高光。桌面实际效果随系统透明设置和窗口后方的内容变化。[查看液态玻璃配置页](#液态玻璃配置页)
 
 ### Windows 启动
 
