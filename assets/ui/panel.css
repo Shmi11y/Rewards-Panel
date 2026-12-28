@@ -197,7 +197,6 @@ h1#pageTitle{font-size:32px;letter-spacing:-1.1px;font-weight:660}
 #app[data-finish=liquid] #appearance.has-glass-lens button[aria-pressed=true]{background:transparent;box-shadow:none}
 #app .swatches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:19px;margin:16px 0 12px}
 #app .swatch{background:var(--faint);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:block;padding:0;color:var(--text);text-align:left}
-#app .swatch[data-style=liquid] img{filter:saturate(.2)}
 #app .swatch img{display:block;width:100%;height:auto;aspect-ratio:720/268;object-fit:contain}
 #app .swatch span{height:36px;display:flex;align-items:center;justify-content:space-between;font-weight:570;font-size:14px;padding:0 13px}
 @media(min-width:620px){
@@ -287,32 +286,8 @@ html[data-finish=liquid] :is(#app,.dlg,.run-dialog){
   background:var(--bg);
 }
 @media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
-  /* DWM provides the desktop color. Keep the fallback and acrylic veil neutral. */
-  #app[data-finish=liquid]{
-    background:radial-gradient(ellipse 90% 95% at 27% 0%,color-mix(in srgb,#fafafa,#343436 var(--night)),transparent),
-      linear-gradient(145deg,color-mix(in srgb,#e6e6e7,#252526 var(--night)),color-mix(in srgb,#d3d3d5,#131314 var(--night)));
-  }
-  html.native-glass #app[data-finish=liquid]{
-    /* Keep DWM visible through the wide spaces between the cards. */
-    background:linear-gradient(128deg,color-mix(in srgb,#f1f1f167,#09090a60 var(--night)),color-mix(in srgb,#dfdfdf47,#09090a4d var(--night)) 63%,color-mix(in srgb,#eeeeee53,#09090a62 var(--night)));
-    box-shadow:inset 0 1px 0 light-dark(#ffffff91,#ffffff25);
-  }
   html.native-glass #app[data-finish=liquid] :is(.brand,.heading){
     text-shadow:0 1px 3px light-dark(#ffffff54,#0004);
-  }
-  #app[data-finish=liquid] .hero .metric{
-    --surface:linear-gradient(146deg,color-mix(in srgb,#ffffff87,#ffffff20 var(--night)),color-mix(in srgb,#ffffff46,#ffffff09 var(--night)) 68%,color-mix(in srgb,#ffffff61,#ffffff16 var(--night))),
-      color-mix(in srgb,#ffffff14,#16161847 var(--night));
-  }
-  #app[data-finish=liquid] .dashboard .card,#app[data-finish=liquid] .recent-list{
-    --surface:linear-gradient(135deg,color-mix(in srgb,#ffffff88,#ffffff16 var(--night)),color-mix(in srgb,#ffffff57,#ffffff09 var(--night))),
-      color-mix(in srgb,#ffffff14,#12121557 var(--night));
-  }
-  #app[data-finish=liquid] .configView{
-    --surface:linear-gradient(126deg,color-mix(in srgb,#ffffff79,#ffffff1a var(--night)),color-mix(in srgb,#ffffff3b,#ffffff0a var(--night)) 75%,color-mix(in srgb,#ffffff4a,#ffffff12 var(--night))),color-mix(in srgb,#ffffff10,#13131538 var(--night));
-  }
-  #app[data-finish=liquid] .configView .section-rail{
-    background:var(--surface);box-shadow:var(--softshadow);backdrop-filter:none;
   }
   #app[data-finish=liquid] .section-rail button{border-radius:17px}
   #app[data-finish=liquid] .configView .section-rail::after{content:none}
@@ -342,13 +317,10 @@ html[data-finish=liquid] :is(#app,.dlg,.run-dialog){
       linear-gradient(90deg,black,transparent 8px,transparent calc(100% - 8px),black);
   }
 }
-#app[data-finish=liquid] :is(.metric,.configView .card,section[data-page=home] .card:not(.hero)){
-  backdrop-filter:none;
-}
 #app[data-finish=liquid] :is(.metric,.acc,.card:not(.hero),.configView .mode-choice){
   border-radius:var(--r);
 }
-#app[data-finish=liquid] :is(.section-rail,nav,.td-btn,#btnStop),
+#app[data-finish=liquid] :is(nav,.td-btn,#btnStop),
 html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
   .acc .acts button):not(.td-btn){
   background:var(--rim-map,none) center/100% 100% no-repeat,
@@ -369,7 +341,7 @@ html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoi
 #app[data-finish=liquid] :is(.td-btn,#btnStop):active:not(:disabled){
   box-shadow:inset 0 1.5px 3px #00152d21,inset 0 0 0 1px var(--specular),0 2px 5px #0a163319;
 }
-#app[data-finish=liquid] :is(.section-rail,#exportSettings,#importSettings)::before{content:none}
+#app[data-finish=liquid] :is(#exportSettings,#importSettings)::before{content:none}
 #app[data-finish=liquid] :is(nav,.section-rail,.td-btn,#btnStop)::after,
 html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,
   .acc .acts button):not(.td-btn)::after{
@@ -383,7 +355,6 @@ html[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoi
 }
 #app[data-finish=liquid] :is(.td-btn,#btnStop){position:relative;border-radius:99px}
 #app[data-finish=liquid] #btnStop{color:var(--red)}
-/* Share the picker surface. Only the action glyph carries color at rest. */
 #app[data-finish=liquid] :is(#btnRun,#btnStop){
   font-size:15px;font-weight:610;gap:7px;
 }
@@ -654,20 +625,37 @@ html[data-finish=liquid] #toast{
 @media(max-width:1190px){
   #app header{padding-inline:16px;gap:8px}
   #app .content{padding-inline:20px}
-  #app nav .navitem{padding-inline:11px;font-size:14px}
   #app .metric{padding:16px 14px;column-gap:6px}
   #app .metric .mini{top:44px;right:12px}
   #app .hero{gap:12px}
   #app .dashboard{grid-template-columns:minmax(0,1.5fr) minmax(310px,1fr)}
   #app .dashboard .card,#app .recent-list{padding:18px}
 }
-@media(min-width:731px) and (max-width:1030px){
+/* A centred, intrinsic-width nav keeps both ends of the drag area usable. */
+@media(min-width:731px){
   #app header{grid-template-columns:minmax(max-content,1fr) max-content minmax(max-content,1fr)}
   #app header nav{justify-self:center}
 }
+@media(min-width:731px) and (max-width:1200px){
+  #app header{padding-inline:18px;gap:14px}
+  #app .brand{gap:9px;font-size:17px}
+  #app .logo{width:31px;height:31px}
+  #app nav{height:46px;gap:2px;padding:5px}
+  #app nav .navitem{height:36px;padding-inline:11px;font-size:13.5px;gap:6px}
+  #app .toptools{gap:7px}
+  #app .toptools .td-btn.utility-btn{width:37px;height:37px}
+  #app .winbar{margin-left:4px;padding-left:7px}
+  #app .winbar .wb{width:32px}
+}
+@media(min-width:731px) and (max-width:1060px){
+  #app nav .navitem{padding-inline:9px;font-size:13px;gap:5px}
+  #app .toptools{gap:6px}
+}
+@media(min-width:731px) and (max-width:885px){
+  #app .winbar .wb{width:27px}
+}
 @media(max-width:1030px){
   #app .toptools{gap:6px}
-  #app nav .navitem{padding-inline:8px;font-size:13px;gap:5px}
   #app .metric .stat-icon{display:grid}
   #app .metric .k{font-size:13px}
   #app .metric .sub{font-size:12px}
@@ -894,16 +882,16 @@ html[data-finish=liquid] #toast{
   }
 }
 @media(forced-colors:none){
-  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]){
+  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#hubConsent,#feedbackIncludeLog,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]){
     appearance:none;display:inline-grid;place-items:center;flex:none;
     width:17px;height:17px;margin:0;cursor:pointer;vertical-align:middle;
     border-radius:5px;border:1px solid color-mix(in srgb,var(--muted) 60%,transparent);
     background:var(--faint);
   }
-  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]):is(:checked,:indeterminate){
+  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#hubConsent,#feedbackIncludeLog,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]):is(:checked,:indeterminate){
     background:#076cd9;border-color:transparent;
   }
-  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]):checked::before{
+  :is(#historyOnlyIssues,#selectVisibleAccounts,#feedbackIncludeReport,#hubConsent,#feedbackIncludeLog,#kernelReveal,#logFollow,#dOnlyGain,[data-select-account]):checked::before{
     content:"";width:5px;height:9px;rotate:45deg;border:solid white;border-width:0 2px 2px 0;margin-top:-2px;
   }
   #selectVisibleAccounts:indeterminate::before{content:"";width:9px;height:2px;background:white;border:0;rotate:none;margin:0}
@@ -1036,147 +1024,75 @@ html[data-tide-sweep]::view-transition-new(td-band) {
     transition:background-color .38s ease,color .3s ease,border-color .38s ease,box-shadow .38s ease;
   }
 }
-/* RC1 liquid glass refinement. Kept separate from the legacy Tide rules so
-   the minimal finish and the day/night sweep remain independent. */
+/* A cool, translucent backdrop inside the WebView gives the lenses something
+   to refract even when Windows acrylic is unavailable. No moving wallpaper. */
 @media(prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none){
-  html[data-finish=liquid]{
-    --glass-clear:light-dark(rgb(255 255 255/.075),rgb(255 255 255/.026));
-    --glass-milk:light-dark(rgb(255 255 255/.23),rgb(255 255 255/.062));
-    --glass-shade:light-dark(rgb(18 24 34/.18),rgb(0 0 0/.50));
-    --glass-reflect:light-dark(rgb(255 255 255/.94),rgb(255 255 255/.54));
-    --glass-hairline:light-dark(rgb(255 255 255/.82),rgb(255 255 255/.26));
+  html[data-finish=liquid] #app[data-finish=liquid]{
+    --base-wash:light-dark(#e5effb,#0b162b);
+    --sky:light-dark(#8bbdffb5,#2963bf77);
+    --ice:light-dark(#76e1ee99,#16bcd05c);
+    --iris:light-dark(#ac9cf38c,#7761dd61);
+    --light:light-dark(#ffffffed,#a8dbff29);
+    --pane:light-dark(#fafdff61,#24385670);
+    --selection:linear-gradient(155deg,light-dark(#ffffffef,#a4d6ff50),light-dark(#f6fbffab,#558dcb2e));
+    --selection-shadow:inset 0 1px 0 light-dark(#fff,#dcf4ff85),inset 0 -1px 1px light-dark(#e6f2ffde,#82bcff47),
+      0 1px 3px #132e5729,0 4px 12px -4px #25457230;
+    --rim-shadow:inset 0 1px 1px light-dark(white,#dcf7ff70),inset 0 -1px 1px light-dark(#ffffffb8,#b6dfff2e),
+      0 0 0 .7px light-dark(#42649621,#c8eeff24),0 2px 4px -2px #142e5326,0 8px 18px -9px light-dark(#144c8c4a,#020718bd);
+    --sheet:linear-gradient(137deg,light-dark(#ffffffa8,#a6d5ff20),transparent 44%,light-dark(#d6eeff29,#577ca412) 78%,light-dark(#ffffff65,#a3d9ff14)),
+      light-dark(#f8fcff69,#0e203868);
+    --sheet-shadow:inset 0 1px 0 light-dark(#ffffffeb,#e0f5ff45),inset 0 -1px 1px light-dark(#fff8,#b0d5ff1f),
+      0 1px 3px light-dark(#25446f0d,#020d1d38),0 12px 32px -16px light-dark(#244b8e38,#01091999);
+    --skyline:
+      radial-gradient(ellipse 73% 86% at 96% -45%,transparent 73%,var(--light) 85%,transparent 85.4%,var(--sky) 91%,transparent 105%),
+      radial-gradient(ellipse 79% 78% at -12% 106%,transparent 60%,var(--light) 77%,transparent 77.45%,var(--ice) 84%,transparent 101%),
+      radial-gradient(ellipse 60% 62% at 64% 110%,var(--iris),transparent 85%),
+      radial-gradient(ellipse 53% 63% at 105% 53%,var(--ice),transparent 92%),
+      radial-gradient(ellipse 48% 68% at 9% -23%,var(--sky),transparent 100%),
+      radial-gradient(ellipse 50% 47% at 55% -8%,var(--iris),transparent 95%);
+    background:var(--skyline),var(--base-wash);
   }
-  /* The pane is a thin dielectric slab: almost clear in the middle, with a
-     thicker absorbing edge, a bright top bevel and a bounced bottom bevel. */
-  #app[data-finish=liquid] :is(.metric,.card:not(.hero),.recent-list,.section-rail,.acc,.account-bulk-panel){
-    position:relative;isolation:isolate;
-    border:0;
-    background:
-      radial-gradient(ellipse 54% 7% at 30% 0%,var(--glass-reflect),transparent 78%),
-      radial-gradient(ellipse 46% 10% at 78% 101%,light-dark(rgb(255 255 255/.46),rgb(255 255 255/.09)),transparent 78%),
-      linear-gradient(148deg,var(--glass-milk) 0%,var(--glass-clear) 44%,light-dark(rgb(255 255 255/.035),rgb(255 255 255/.016)) 66%,light-dark(rgb(255 255 255/.16),rgb(255 255 255/.052)) 100%),
-      light-dark(rgb(255 255 255/.105),rgb(12 13 15/.34));
-    box-shadow:
-      inset 0 1.4px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.34)),
-      inset 0 -1.4px 0 light-dark(rgb(255 255 255/.86),rgb(255 255 255/.22)),
-      inset 1.2px 0 0 light-dark(rgb(255 255 255/.54),rgb(255 255 255/.12)),
-      inset -1.2px 0 0 light-dark(rgb(255 255 255/.46),rgb(255 255 255/.10)),
-      inset 0 4px 7px -6px light-dark(rgb(255 255 255/.58),rgb(255 255 255/.19)),
-      inset 0 -5px 9px -8px var(--glass-shade),
-      inset 0 0 0 .65px light-dark(rgb(42 55 75/.17),rgb(255 255 255/.11)),
-      0 .5px .7px light-dark(rgb(18 28 44/.15),rgb(0 0 0/.55)),
-      0 4px 9px -6px light-dark(rgb(18 27 43/.24),rgb(0 0 0/.58)),
-      0 16px 32px -19px light-dark(rgb(18 27 43/.30),rgb(0 0 0/.70));
-    backdrop-filter:blur(22px) saturate(132%) brightness(1.035);
+  html.native-glass[data-finish=liquid] #app[data-finish=liquid]{
+    --base-wash:light-dark(#edf5ffc4,#09152cc7);
+    background:var(--skyline),var(--base-wash);
   }
-  #app[data-finish=liquid] :is(.metric,.card:not(.hero),.recent-list,.section-rail,.acc,.account-bulk-panel)::before{
-    content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:inherit;padding:1px;
-    background:
-      radial-gradient(ellipse 45% 8% at 26% 0%,rgb(255 255 255/.98),transparent 72%),
-      radial-gradient(ellipse 36% 8% at 77% 100%,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.42)),transparent 74%),
-      linear-gradient(132deg,light-dark(rgb(255 255 255/.88),rgb(255 255 255/.38)),transparent 28%,light-dark(rgb(255 255 255/.14),rgb(255 255 255/.05)) 52%,light-dark(rgb(255 255 255/.50),rgb(255 255 255/.16)) 78%,light-dark(rgb(255 255 255/.90),rgb(255 255 255/.32)));
+  /* Separate the reading surface from the narrow reflective edge. */
+  #app[data-finish=liquid] :is(.hero .metric,.card:not(.hero),.recent-list,.section-rail,.acc,.account-bulk-panel,.mode-choice),
+  #app[data-finish=liquid] :is(.configView .card,.configView .mode-choice,section[data-page=home] .card:not(.hero),.configView .section-rail){
+    position:relative;isolation:isolate;border:0;
+    background:var(--sheet);box-shadow:var(--sheet-shadow);
+    backdrop-filter:blur(19px) saturate(126%);
+  }
+  #app[data-finish=liquid] :is(.hero .metric,.card:not(.hero),.recent-list,.section-rail,.acc,.account-bulk-panel,.mode-choice)::before{
+    content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;padding:1px;pointer-events:none;
+    background:linear-gradient(131deg,light-dark(#fff,#dff4ffa1),light-dark(#fff6,#daf7ff12) 31%,transparent 58%,
+      light-dark(#ffffffc7,#b7ecff59) 91%,transparent);
     mask:linear-gradient(black 0 0) content-box,linear-gradient(black 0 0);
     mask-composite:exclude;
   }
   #app[data-finish=liquid] .hero .metric{
-    background:
-      radial-gradient(ellipse 68% 22% at 23% -3%,light-dark(rgb(255 255 255/.86),rgb(255 255 255/.18)),transparent 76%),
-      radial-gradient(ellipse 60% 28% at 83% 105%,light-dark(rgb(255 255 255/.52),rgb(255 255 255/.10)),transparent 78%),
-      linear-gradient(153deg,light-dark(rgb(255 255 255/.27),rgb(255 255 255/.082)),light-dark(rgb(255 255 255/.075),rgb(255 255 255/.025)) 48%,light-dark(rgb(255 255 255/.14),rgb(255 255 255/.05))),
-      light-dark(rgb(255 255 255/.085),rgb(12 13 15/.31));
-    backdrop-filter:blur(24px) saturate(138%) brightness(1.045);
+    background:radial-gradient(ellipse 78% 84% at 102% 107%,var(--tint),transparent),var(--sheet);
+    --tint:light-dark(#5b99ff3b,#539cff32);
   }
-  #app[data-finish=liquid] .configView .section-rail{
-    background:
-      radial-gradient(ellipse 84% 10% at 30% 0%,light-dark(rgb(255 255 255/.82),rgb(255 255 255/.15)),transparent 78%),
-      linear-gradient(156deg,light-dark(rgb(255 255 255/.21),rgb(255 255 255/.058)),light-dark(rgb(255 255 255/.055),rgb(255 255 255/.018)) 50%,light-dark(rgb(255 255 255/.12),rgb(255 255 255/.038))),
-      light-dark(rgb(255 255 255/.085),rgb(12 13 15/.30));
+  #app[data-finish=liquid] .metric:nth-child(2){--tint:light-dark(#43d9ae35,#16cab51f)}
+  #app[data-finish=liquid] .metric:nth-child(3){--tint:light-dark(#9b7eff36,#9981ff2b)}
+  #app[data-finish=liquid] .metric:nth-child(4){--tint:light-dark(#1ccbe238,#0acfd225)}
+  #app[data-finish=liquid] :is(nav,.utility-btn,.task-action,.account-picker,#btnStop)::after{
+    background:radial-gradient(ellipse 65px 25px at var(--ray-x) var(--ray-y),rgb(255 255 255 / var(--beam,0)),transparent),
+      linear-gradient(150deg,light-dark(white,#d1efff9c),transparent 32%,light-dark(#fff6,#b0dcff21) 74%,light-dark(white,#bce8ff69));
   }
-  /* Capsule controls use a narrower lens radius than cards and keep the
-     lettering on a separate layer above the refracted backdrop. */
-  #app[data-finish=liquid] :is(button.primary,button.ghost,.button-link,#closeChoice button,.acc .acts button):not(.td-btn),
-  #app[data-finish=liquid] :is(.td-btn,#btnStop,.section-rail,.home-schedule-actions button){
-    background:
-      var(--rim-map,none) center/100% 100% no-repeat,
-      radial-gradient(ellipse 58% 17% at 28% 0%,light-dark(rgb(255 255 255/.95),rgb(255 255 255/.28)),transparent 76%),
-      radial-gradient(ellipse 52% 19% at 76% 102%,light-dark(rgb(255 255 255/.72),rgb(255 255 255/.18)),transparent 78%),
-      radial-gradient(ellipse 74% 85% at var(--flash,50%) var(--touch-y,50%),rgb(255 255 255/calc(.20 * var(--press,0))),transparent 78%),
-      radial-gradient(ellipse 50px 19px at var(--ray-x) var(--ray-y),rgb(255 255 255/calc(.36 * var(--beam,0))),transparent),
-      linear-gradient(165deg,light-dark(rgb(255 255 255/.24),rgb(255 255 255/.075)),light-dark(rgb(255 255 255/.055),rgb(255 255 255/.015)) 48%,light-dark(rgb(255 255 255/.12),rgb(255 255 255/.035))),
-      light-dark(rgb(255 255 255/.085),rgb(255 255 255/.035));
-    box-shadow:
-      inset 0 1.25px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.42)),
-      inset 0 -1.25px 0 light-dark(rgb(255 255 255/.86),rgb(255 255 255/.28)),
-      inset 1.4px 0 1px light-dark(rgb(255 255 255/.60),rgb(255 255 255/.14)),
-      inset -1.4px 0 1px light-dark(rgb(255 255 255/.52),rgb(255 255 255/.12)),
-      inset 0 -4px 7px -5px light-dark(rgb(20 29 43/.32),rgb(0 0 0/.55)),
-      inset 0 4px 6px -4px light-dark(rgb(255 255 255/.48),rgb(255 255 255/.16)),
-      0 .5px .7px light-dark(rgb(18 29 46/.25),rgb(0 0 0/.58)),
-      0 4px 8px -5px light-dark(rgb(18 29 46/.34),rgb(0 0 0/.68)),
-      0 11px 20px -12px light-dark(rgb(18 29 46/.28),rgb(0 0 0/.72));
-    backdrop-filter:var(--refraction,blur(18px) saturate(138%)) brightness(1.035);
+  #app[data-finish=liquid] :is(#btnRun,#btnRun:enabled:hover){
+    color:#fff;
+    background:radial-gradient(ellipse 85% 70% at var(--flash,36%) -18%,#a7f5ffad,transparent),
+      linear-gradient(140deg,#217af1,#165add 58%,#3355d9);
+    box-shadow:inset 0 1px 1px #e5fbffac,inset 0 -1px 1px #002c9c85,0 6px 18px -6px #114ddf94;
   }
-  #app[data-finish=liquid] :is(nav,.utility-btn,.task-action,.account-picker):before{
-    background:
-      radial-gradient(ellipse 70% 34% at 28% 0%,light-dark(rgb(255 255 255/.72),rgb(255 255 255/.16)),transparent 76%),
-      radial-gradient(ellipse 58% 28% at 77% 105%,light-dark(rgb(255 255 255/.48),rgb(255 255 255/.10)),transparent 78%),
-      linear-gradient(156deg,light-dark(rgb(255 255 255/.23),rgb(255 255 255/.066)),light-dark(rgb(255 255 255/.05),rgb(255 255 255/.014)) 50%,light-dark(rgb(255 255 255/.13),rgb(255 255 255/.034)));
-    backdrop-filter:var(--refraction,blur(18px) saturate(138%)) brightness(1.035);
-  }
-  #app[data-finish=liquid] :is(nav,.utility-btn,.task-action,.account-picker):after{
-    padding:1.15px;
-    background:
-      radial-gradient(ellipse 62% 24% at 24% 0%,rgb(255 255 255/.98),transparent 74%),
-      radial-gradient(ellipse 50% 23% at 79% 103%,light-dark(rgb(255 255 255/.90),rgb(255 255 255/.38)),transparent 76%),
-      linear-gradient(145deg,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.38)),light-dark(rgb(255 255 255/.18),rgb(255 255 255/.06)) 42%,light-dark(rgb(255 255 255/.50),rgb(255 255 255/.14)) 72%,light-dark(rgb(255 255 255/.90),rgb(255 255 255/.28)));
-  }
-  #app[data-finish=liquid] :is(.lg-hl,.slider){
-    background:
-      radial-gradient(ellipse 64% 18% at 26% 0%,light-dark(rgb(255 255 255/.98),rgb(255 255 255/.34)),transparent 76%),
-      radial-gradient(ellipse 58% 22% at 76% 103%,light-dark(rgb(255 255 255/.72),rgb(255 255 255/.18)),transparent 78%),
-      linear-gradient(158deg,light-dark(rgb(255 255 255/.27),rgb(255 255 255/.09)),light-dark(rgb(255 255 255/.08),rgb(255 255 255/.026)) 54%,light-dark(rgb(255 255 255/.14),rgb(255 255 255/.05))),
-      light-dark(rgb(255 255 255/.085),rgb(255 255 255/.035));
-    box-shadow:
-      inset 0 1.1px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.48)),
-      inset 0 -1px 0 light-dark(rgb(255 255 255/.78),rgb(255 255 255/.24)),
-      inset 0 4px 6px -5px light-dark(rgb(255 255 255/.55),rgb(255 255 255/.17)),
-      inset 0 -4px 7px -6px light-dark(rgb(17 28 44/.38),rgb(0 0 0/.64)),
-      0 .5px .8px light-dark(rgb(17 28 44/.26),rgb(0 0 0/.66)),
-      0 3px 7px -4px light-dark(rgb(17 28 44/.36),rgb(0 0 0/.72));
-  }
-  #app[data-finish=liquid] :is(.lg-hl,.slider)::after{
-    padding:1.15px;
-    background:
-      radial-gradient(ellipse 42px 20px at var(--glint-x,50%) var(--glint-y,0%),rgb(255 255 255/var(--glint-strength,0)),transparent),
-      linear-gradient(145deg,light-dark(rgb(255 255 255/.98),rgb(255 255 255/.42)),light-dark(rgb(255 255 255/.22),rgb(255 255 255/.06)) 38%,transparent 62%,light-dark(rgb(255 255 255/.62),rgb(255 255 255/.18)) 88%,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.32)));
-  }
-  /* These rules intentionally follow the older high-specificity overrides. */
-  #app[data-finish=liquid] :is(.metric,.configView .card,section[data-page=home] .card:not(.hero)){
-    backdrop-filter:blur(22px) saturate(132%) brightness(1.035);
-  }
-  #app[data-finish=liquid] .configView .card,
-  #app[data-finish=liquid] .configView .mode-choice,
-  #app[data-finish=liquid] .mode-choice{
-    background:
-      radial-gradient(ellipse 58% 8% at 28% 0%,var(--glass-reflect),transparent 78%),
-      radial-gradient(ellipse 48% 10% at 78% 101%,light-dark(rgb(255 255 255/.42),rgb(255 255 255/.08)),transparent 78%),
-      linear-gradient(148deg,var(--glass-milk),var(--glass-clear) 44%,light-dark(rgb(255 255 255/.035),rgb(255 255 255/.016)) 66%,light-dark(rgb(255 255 255/.15),rgb(255 255 255/.045))),
-      light-dark(rgb(255 255 255/.095),rgb(12 13 15/.33));
-  }
-
-
-  #app[data-finish=liquid] :is(#segProfile,#segPace) button:is(.on,[aria-pressed=true]){
-    color:var(--accent);font-weight:610;
-  }
-  #app[data-finish=liquid] :is(#segProfile,#segPace) button{
-    border-radius:99px;
-  }
+  #app[data-finish=liquid] #btnRun svg{color:inherit}
+  #app[data-finish=liquid] #btnRun:enabled:hover{filter:brightness(1.07)}
+  #app[data-finish=liquid] .navitem.on{color:light-dark(#064fb7,#d8f4ff);font-weight:650}
+  #app[data-finish=liquid] :is(#segProfile,#segPace) button{border-radius:99px}
   #app[data-finish=liquid] :is(#segProfile,#segPace) button:is(.on,[aria-pressed=true]):not(:disabled){
-    background:
-      radial-gradient(ellipse 66% 22% at 28% 0%,light-dark(rgb(255 255 255/.94),rgb(255 255 255/.28)),transparent 76%),
-      radial-gradient(ellipse 56% 22% at 76% 103%,light-dark(rgb(255 255 255/.68),rgb(255 255 255/.16)),transparent 78%),
-      light-dark(rgb(255 255 255/.14),rgb(255 255 255/.055));
-    box-shadow:inset 0 1px 0 light-dark(rgb(255 255 255/.98),rgb(255 255 255/.38)),inset 0 -1px 0 light-dark(rgb(255 255 255/.78),rgb(255 255 255/.18)),0 1px 3px light-dark(rgb(18 28 43/.22),rgb(0 0 0/.56));
+    color:var(--accent);font-weight:610;background:var(--selection);box-shadow:var(--selection-shadow);
   }
   /* Native select keeps its own chevron above the glass; the custom picker
      provides its own icon, so only non-base-select engines need these arrows. */

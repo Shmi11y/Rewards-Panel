@@ -10,7 +10,7 @@ const panelGlass = (() => {
   const mounted = new Map();
   let frame = 0;
   let mode = 'light', finish = 'minimal';
-  const normalizeFinish = value => value === 'minimal' ? 'minimal' : 'liquid';
+  const normalizeFinish = value => value === 'liquid' || value === 'silver' ? 'liquid' : 'minimal';
   const isDark = () => mode === 'auto' ? system.matches : mode === 'dark';
   try {
     mode = localStorage.getItem('theme') || mode;

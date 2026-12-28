@@ -251,13 +251,9 @@ def _read_prefs() -> dict:
 def get_prefs() -> dict:
     with _prefs_lock:
         stored = _read_prefs()
-        # Keep the former glass default for existing preference files created
-        # before the minimal theme became the default. New installs use the
-        # current default without rewriting user preferences on read.
-        finish_default = "liquid" if PREFS_FILE.exists() and "finish" not in stored else PREFS_DEFAULT["finish"]
         prefs = {key: stored.get(key, default) for key, default in PREFS_DEFAULT.items()}
-        if "finish" not in stored:
-            prefs["finish"] = finish_default
+        if prefs["finish"] == "silver":
+            prefs["finish"] = "liquid"
         for key, choices in PREF_CHOICES.items():
             if prefs[key] not in choices:
                 prefs[key] = PREFS_DEFAULT[key]
@@ -913,6 +909,23 @@ def check_task_network() -> dict:
         return {"ok": False, "msg": "无法运行网络检查，请检查任务引擎是否完整"}
 
 
+def _running_email(progress: dict | None) -> str:
+    # The selected account can differ from a scheduled group or a single-account retry.
+    return next((row["email"].casefold() for row in (progress or {}).get("accounts", [])
+                 if row.get("status") == "started" and row.get("email")), "")
+
+
+def _cached_task_ip(progress: dict | None) -> dict | None:
+    email = _running_email(progress)
+    if not email:
+        return None
+    with _task_ip_lock:
+        result = _task_ip_state["result"]
+        if result and _task_ip_state.get("email") == email and result.get("runId") == progress["runId"]:
+            return dict(result)
+    return None
+
+
 def _task_ip_context() -> dict | None:
     """Return the route used by the currently active account, without exposing secrets."""
     try:
@@ -921,11 +934,12 @@ def _task_ip_context() -> dict | None:
         if not active:
             return None
         progress = run_history.progress(DATA_DIR, active, history)
-        current = next((row for row in progress.get("accounts", []) if row.get("status") == "started"), None)
+        email = _running_email(progress)
+        if not email:
+            return None
         accounts = acct.load(DATA_DIR)
-        email = current.get("email") if current else accounts.get("active")
         account = next((row for row in accounts.get("accounts", [])
-                        if row.get("email", "").casefold() == str(email or "").casefold()), None)
+                        if row.get("email", "").casefold() == email), None)
         if not account:
             return None
         proxy = {
@@ -935,7 +949,7 @@ def _task_ip_context() -> dict | None:
             "password": str(account.get("proxy_pass") or ""),
         }
         route = "direct" if run_history.task_direct(DATA_DIR) else "proxy" if proxy["url"] else "system"
-        return {"runId": active["id"], "email": account.get("email", ""),
+        return {"runId": active["id"], "email": email,
                 "alias": account.get("alias") or account.get("email", "").split("@", 1)[0],
                 "route": route, "proxy": proxy if route == "proxy" else {}}
     except (acct.AccountStoreError, OSError, sqlite3.Error, ValueError, TypeError):
@@ -951,7 +965,7 @@ def check_task_ip(*, force: bool = False) -> dict:
     with _task_ip_lock:
         if not force and _task_ip_state["key"] == key and now - _task_ip_state["checkedAt"] < 30:
             return dict(_task_ip_state["result"] or {"ok": False, "state": "checking"})
-        _task_ip_state.update(key=key, checkedAt=now, result={"ok": False, "state": "checking"})
+        _task_ip_state.update(key=key, checkedAt=now, email=context["email"], result={"ok": False, "state": "checking"})
     payload = json.dumps({"proxy": context["proxy"]}, ensure_ascii=False).encode("utf-8")
     try:
         process = subprocess.run(
@@ -964,7 +978,8 @@ def check_task_ip(*, force: bool = False) -> dict:
     result.update({"runId": context["runId"], "state": "ready" if result.get("ok") else "error", "route": context["route"],
                    "account": context["alias"], "checkedAt": int(time.time())})
     with _task_ip_lock:
-        _task_ip_state.update(key=key, checkedAt=now, result=result)
+        if _task_ip_state["key"] == key and _task_ip_state["checkedAt"] == now:
+            _task_ip_state["result"] = result
     return result
 
 
@@ -1427,10 +1442,7 @@ def build_status() -> dict:
         synced = {key: value for key, value in job.items() if key not in ("deadline", "started")}
         if synced.get("state") == "syncing":
             synced["remaining"] = max(1, int(job["deadline"] - time.monotonic()) + 1)
-    with _task_ip_lock:
-        cached_task_ip = (dict(_task_ip_state["result"])
-                          if active_run and _task_ip_state["result"]
-                          and _task_ip_state["result"].get("runId") == active_run["id"] else None)
+    progress = run_history.progress(DATA_DIR, active_run, history) if active_run else None
     try:
         notices = run_history.read_notifications(DATA_DIR)
     except (OSError, sqlite3.Error):
@@ -1462,8 +1474,8 @@ def build_status() -> dict:
         } for run in history[:3]],
         "balanceTrend": acct.balance_trend(accounts["items"], history),
         "today": datetime.now().date().isoformat(),
-        "progress": run_history.progress(DATA_DIR, active_run, history) if active_run else None,
-        "taskIp": cached_task_ip if active_run else None,
+        "progress": progress,
+        "taskIp": _cached_task_ip(progress),
         "balanceSync": synced,
         "noticeCount": notices["unread"],
         "noticeMuted": notices["muted"],
@@ -1657,11 +1669,19 @@ FEEDBACK_TYPES = ("任务失败", "登录问题", "余额问题", "定时计划"
 
 
 def feedback_text(text: str) -> str:
+    text = RE_ANSI.sub("", text)
     # Remove the whole remainder of a credentials line, including quoted JSON values.
-    text = re.sub(r"""(?im)(?:api[-_ ]?key|authorization|bearer|cookie|password|passwd|secret|密码|密钥|令牌|"""
-                  r"""session(?:[-_ ]?id)?|token|proxy|代理地址)["']?[ \t]*[:=： \t][^\r\n]*""", "[已隐藏凭据]", text)
-    text = re.sub(r"(?i)(?:https?://|socks5h?://|sk-|gh[pousr]_|github_pat_)\S+", "[已隐藏]", text)
-    text = re.sub(r"(?i)(?<![\w.+%-])[\w.+%-]+@[\w.-]+|(?:\d{1,3}\.){3}\d{1,3}|(?<![\w.-])(?:[\w-]+\.)+[a-z]{2,}(?![\w.-])", "[已隐藏]", text)
+    text = re.sub(r"""(?i)(?:api[-_ ]?key|authorization|bearer|cookie|password|passwd|pwd|totp|secret|密码|密钥|令牌|"""
+                  r"""session(?:[-_ ]?id)?|token|proxy(?:[-_]?(?:user(?:name)?|pass|url))?|代理地址)["']?[:=： \t][^\r\n]*""",
+                  "[已隐藏凭据]", text)
+    # Proxy addresses may be supplied with credentials but without a URL scheme.
+    text = re.sub(r"(?i)(?:https?://|socks5h?://|(?<![a-z0-9])(?:sk-|gh[pousr]_|github_pat_))\S+", "[已隐藏]", text)
+    text = re.sub(r"(?<![^\s:：])(?:[^\s@:]+:[^\s@]+@|[^\s:]+:\d{1,5}:[^\s:]+:)\S+", "[已隐藏]", text)
+    # Four-part engine versions look like IPv4 addresses. Keep only our known version on generated lines.
+    engine = _app_version() if "任务引擎" in text else ""
+    text = re.sub(r"(?m)^(?:任务引擎版本：|任务引擎 )(v?(?:\d{1,9}\.){3}\d{1,9})$|(?:\d{1,3}\.){3}\d{1,3}",
+                  lambda m: m[0] if m[1] and m[1] == engine else "[已隐藏]", text)
+    text = re.sub(r"(?i)(?<![\w.+%-])[\w.+%-]+@[\w.-]+|(?<![\w.-])(?:[\w-]+\.)+[a-z]{2,}(?![\w.-])", "[已隐藏]", text)
     text = re.sub(r"(?i)(?<![\w:])(?=(?:[a-f0-9]*:){3}|[a-f0-9]*::)(?:[a-f0-9]{0,4}:){2,7}[a-f0-9]{0,4}(?![\w:])", "[已隐藏]", text)
     text = re.sub(r"(?i)\b[a-z0-9_-]{32,}\b", "[已隐藏]", text)
     return re.sub(r"(?i)(?:[a-z]:[\\/]|/(?:home|users)/)[^\r\n]*", "[已隐藏路径]", text).strip()
@@ -1676,33 +1696,36 @@ def feedback_log(run):
     if log["legacy"]:
         return ""
     lines = log["text"].splitlines()
-    selected = lines[-100:]
-    if log["firstError"] and log["firstError"] not in "\n".join(selected):
-        selected.insert(0, log["firstError"])
-    result = []
-    remaining = 15000
-    for line in reversed(selected):
-        line = feedback_text(RE_ANSI.sub("", line))
+
+    def clean_line(line):
+        line = feedback_text(line)
         line = re.sub(r"\[[^\[\]]+\](?=\s+\[(?:DEBUG|INFO|WARN|ERROR)\])", "[账号]", line)
         for account in run["accounts"]:
             alias = account["email"].split("@")[0]
             if len(alias) >= 3:
                 line = re.sub(re.escape(alias), "[账号]", line, flags=re.I)
-        line = feedback_text(line)
+        return line[:800] + "…" if len(line) > 800 else line
+
+    # Reserve space for the first error even if long recent lines fill the attachment.
+    first_error = clean_line(log["firstError"] or "")
+    result = []
+    remaining = 15000 - len(first_error)
+    for raw in reversed(lines[-100:]):
+        line = clean_line(raw)
         if not line:
             continue
-        if len(line) > 800:
-            line = line[:800] + "…"
         if len(line) + 1 > remaining:
             break
         result.append(line)
         remaining -= len(line) + 1
+    if first_error and first_error not in result:
+        result.append(first_error)
     return "\n".join(reversed(result))
 
 
 def hub_feedback(body, *, preview=False):
     text = body.get("description") if isinstance(body, dict) else None
-    if not isinstance(text, str) or not text.strip() or len(text) > 32000:
+    if not isinstance(text, str) or not text.strip() or len(text) > 32000 or re.search(r"[\ud800-\udfff]", text):
         return {"ok": False, "msg": "请填写反馈正文，最多 32000 字。"}
     clean = feedback_text(text)
     if preview:
@@ -1715,7 +1738,7 @@ def hub_feedback(body, *, preview=False):
     clean_log = feedback_text(log)
     if clean != text.strip() or clean_log != log.strip():
         return {"ok": False, "description": clean, "runLog": clean_log, "msg": "已隐藏疑似敏感信息，请重新检查正文并确认发送。"}
-    if re.search(r"[\ud800-\udfff]", clean) or len(clean.encode("utf-16-le")) > 8000:
+    if len(clean.encode("utf-16-le")) > 8000:
         return {"ok": False, "msg": "正文超过 4000 字，请精简后提交，或保存 TXT。"}
     platform = "Windows" if WINDOWS else "Docker" if CONTAINER else "Linux"
     payload = {"appId": "rewards", "kind": "suggestion" if body["type"] == "功能建议" else "bug",
@@ -1726,7 +1749,8 @@ def hub_feedback(body, *, preview=False):
         payload["diagnostics"] = {"runLog": [clean_log[i:i+2000] for i in range(0, len(clean_log), 2000)]}
     conn = http.client.HTTPSConnection(FEEDBACK_HOST, timeout=10)
     try:
-        conn.request("POST", "/api/feedback", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+        conn.request("POST", "/api/feedback", json.dumps(payload, ensure_ascii=False).encode(),
+                     {"Content-Type": "application/json"})
         response = conn.getresponse()
         if response.status == 429:
             return {"ok": False, "msg": "提交过于频繁，请稍后再试或复制正文。"}

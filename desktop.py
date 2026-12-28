@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import socket
 import subprocess
@@ -307,6 +308,23 @@ def load_geometry() -> tuple[int, int, int, int]:
 
 def window_state(window) -> str:
     return str(getattr(getattr(window, "native", None), "WindowState", "Normal"))
+
+
+def restore_frameless_size(window, width: int, height: int) -> None:
+    """Reapply the requested size after WinForms removes the standard frame."""
+    if window_state(window) != "Normal" or window.fullscreen:
+        return
+    # before_show runs on the UI thread. The pywebview size getters wait for
+    # shown, so use the native form and the same DPI scale as its get_size().
+    form = window.native
+    scale = form._scale
+    if scale <= 0:
+        return
+    # get_size truncates to logical pixels. Round up to avoid losing another
+    # pixel on each restart when the Windows scaling factor is fractional.
+    target = math.ceil(width * scale), math.ceil(height * scale)
+    if (form.Width, form.Height) != target:
+        form.SetBounds(form.Left, form.Top, *target)
 
 
 def save_geometry(window, force: bool = False) -> None:
@@ -789,6 +807,10 @@ def run_desktop(mark_ready) -> int:
     def bind_closing() -> None:
         if hasattr(getattr(window, "native", None), "FormClosing"):
             window.native.FormClosing += native_closing
+            try:
+                restore_frameless_size(window, w, h)
+            except Exception as exc:
+                _log(f"恢复无边框窗口尺寸失败: {exc}")
             if native_glass_supported():
                 try:
                     from System.Drawing import Color

@@ -2,26 +2,26 @@
 
 Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-## 下载 v1.0.4
+## 下载 v1.0.5
 
-[查看 1.0.4 更新说明](docs/releases/v1.0.4.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.4)
+[查看 1.0.5 更新说明](docs/releases/v1.0.5.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.5)
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.4/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.4/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.4/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.5/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.5/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.5/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### 主题对比
 
-| 液态玻璃（默认） | 简约 |
+| 简约（默认） | 液态玻璃 |
 | :---: | :---: |
-| [<img src="docs/liquid-overview.png" width="680" alt="液态玻璃主题的积分总览，半透明卡片透出蓝色桌面背景">](docs/liquid-overview.png) | [<img src="docs/home-minimal.png" width="680" alt="简约主题的积分总览，白色卡片配细边框">](docs/home-minimal.png) |
-| 半透明卡片，按钮带有折射效果 | 纯色背景，细边框分区 |
+| [<img src="docs/home-minimal.png" width="680" alt="简约主题的积分总览，白色卡片配细边框">](docs/home-minimal.png) | [<img src="docs/liquid-overview.png" width="680" alt="液态玻璃主题的积分总览，半透明卡片和蓝青色弧光背景">](docs/liquid-overview.png) |
+| 纯色背景，细边框分区 | 半透明卡片，导航和按钮带有折射效果 |
 
 在 **配置 → 通用设置 → 外观** 切换主题。两种主题都支持白天、黑夜和跟随系统。点击图片可查看原图。
 
-液态玻璃预览使用演示桌面壁纸，实际效果随窗口后方的内容和系统透明设置变化。[查看液态玻璃配置页](#液态玻璃配置页)
+预览使用演示数据。桌面版液态玻璃的实际效果会随系统透明设置和窗口后方的内容变化。[查看液态玻璃配置页](#液态玻璃配置页)
 
 ### Windows 启动
 
@@ -295,7 +295,7 @@ Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定�
 
 [对比液态玻璃和简约主题](#主题对比)
 
-面板不内置壁纸。Windows 11 22H2 及以上版本的桌面窗口在系统允许时使用亚克力效果，透出后方的桌面或其他窗口。简约模式、浏览器页面和不支持透明效果的环境使用纯色底。启用系统的「减少动态效果」或浏览器无法启用 WebGL 时，液态玻璃会使用 CSS 样式。旧版备份没有界面风格字段，导入时保留当前风格。
+简约是默认主题，升级会保留已选择的外观。液态玻璃在桌面和浏览器中都使用静态弧光背景。Windows 11 22H2 及以上版本在系统允许时还会透出窗口后方的颜色。启用「减少透明度」或高对比度时，面板会关闭玻璃模糊和折射。旧版备份没有界面风格字段，导入时保留当前风格。
 
 「导出设置」保存 JSON 备份，只包含任务设置、定时计划和界面偏好。账号、密码、登录会话和运行记录留在本机。「导入设置」会在确认后覆盖备份中的设置，并按导入后的计划配置自动运行。
 
@@ -401,7 +401,7 @@ Windows 便携包已包含 Python 和 Node.js。首次启动会复用系统已�
 2. 如需附加诊断信息，勾选「附上脱敏诊断摘要」，然后点「预览反馈」。应用会带上版本、平台、参与模式和可用的运行信息。分享前请检查正文和截图，删除邮箱、路径、密码、令牌等个人信息。
 3. 要附上运行日志，可选择最近的运行编号，或从运行记录中进入反馈，勾选「附上该次运行的脱敏日志」。附件仅取该次独立日志最近 100 行，可能补充首条错误，过长时会截短。请检查并删除残留的敏感信息，清空附件即可移除。
 4. 核对预览后，勾选同意并点击「提交到反馈中心」。面板会把正文、所选日志附件、问题类型、版本和平台发送到 Shmi1y 反馈中心的 Rewards 频道。请保存回执码。预览在本机完成，正文超过 4000 字时请先精简。
-5. 也可以复制正文、保存反馈 TXT，或打开 GitHub Issue 草稿。GitHub Issue 公开可见。正文较长时，可复制后粘贴到草稿。也可直接使用仓库的问题模板。[打开问题反馈模板](https://github.com/Shmi11y/Rewards-Panel/issues/new?template=bug_report.md)
+5. 也可以复制正文、保存反馈 TXT，或打开 GitHub Issue 草稿。编辑预览正文后，请先点击「重新检查正文并生成草稿链接」。GitHub Issue 公开可见。正文较长时，可复制后粘贴到草稿。也可直接使用仓库的问题模板。[打开问题反馈模板](https://github.com/Shmi11y/Rewards-Panel/issues/new?template=bug_report.md)
 
 反馈邮箱为 **2605155846@qq.com**。在反馈预览中点击「打开邮件草稿」，系统邮件客户端会预填收件人和主题。正文较长时，可用「复制正文」粘贴到邮件中，或把保存的反馈 TXT 加为附件。
 

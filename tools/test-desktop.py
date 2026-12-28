@@ -32,7 +32,72 @@ def tearDownModule():
     sandbox.cleanup()
 
 
+class TaskIpTests(unittest.TestCase):
+    def test_pending_account_does_not_probe_selected_account(self):
+        progress = {"runId": 7, "accounts": [{"email": "retry@example.test", "status": "pending"}]}
+        with patch.object(server.run_history, "read", return_value=[{"id": 7, "status": "running"}]), \
+             patch.object(server.run_history, "progress", return_value=progress), \
+             patch.object(server.acct, "load") as load, patch.object(server.subprocess, "run") as probe:
+            self.assertIsNone(server._task_ip_context())
+            self.assertIsNone(server._cached_task_ip(progress))
+            load.assert_not_called()
+            probe.assert_not_called()
+
+    def test_late_completion_cannot_override_next_account(self):
+        def progress(email, run=7):
+            return {"runId": run, "accounts": [{"email": email, "status": "started"}]}
+
+        first, second = "one@example.test", "two@example.test"
+        current = progress(first)
+        accounts = {"active": first, "accounts": [{"email": first}, {"email": second, "alias": "Second"}]}
+
+        def probe(*args, **kwargs):
+            if current["accounts"][0]["email"] == first:
+                current.update(progress(second.upper()))
+                server.check_task_ip()
+                return Mock(stdout=b'{"ok":true,"ip":"192.0.2.1"}')
+            return Mock(stdout=b'{"ok":true,"ip":"192.0.2.2"}')
+
+        with patch.object(server.run_history, "read", return_value=[{"id": 7, "status": "running"}]), \
+             patch.object(server.run_history, "progress", return_value=current), \
+             patch.object(server.acct, "load", return_value=accounts), \
+             patch.object(server, "_task_ip_state", {"key": "", "checkedAt": 0, "result": None}), \
+             patch.object(server.subprocess, "run", side_effect=probe) as check:
+            server.check_task_ip()
+            self.assertIsNone(server._cached_task_ip(progress(first)))
+            self.assertIsNone(server._cached_task_ip(progress(second, 8)))
+            self.assertEqual(server._cached_task_ip(current)["ip"], "192.0.2.2")
+            self.assertEqual(server.check_task_ip()["account"], "Second")
+            self.assertEqual(check.call_count, 2)
+
+
 class HubFeedbackTests(unittest.TestCase):
+    def test_log_redaction_preserves_diagnostic_fields(self):
+        sample = (
+            "任务引擎版本：4.3.2.4\n任务引擎 4.3.2.4\n"
+            "[TASK-START] task-list\n任务引擎版本：192.0.2.1\n"
+            "ACCOUNT_1_TOTP=example\nproxy_pass:example\nproxyUsername=example\n"
+            "日志:192.0.2.1:8080:abc:example\n代理:example.org:8080:abc:example\n"
+            "pwd=example\nuser:example@192.0.2.1:1080\n192.0.2.1:1080:user:example\n"
+            "co\x1b[31mokie: example\nsk-example\n"
+        )
+        with patch.object(server, "_app_version", return_value="4.3.2.4"):
+            clean = server.feedback_text(sample)
+            self.assertEqual(clean, server.feedback_text(clean))
+        self.assertEqual(clean.count("4.3.2.4"), 2)
+        self.assertIn("[TASK-START] task-list", clean)
+        self.assertNotIn("example", clean)
+        self.assertNotIn("192.0.2.1", clean)
+
+    def test_long_attachment_retains_first_error_and_latest_lines(self):
+        log = {"legacy": False, "firstError": "Error: network",
+               "text": ("detail " * 150 + "\n") * 100 + "last line"}
+        with patch.object(server.run_history, "read_log", return_value=log):
+            cleaned = server.feedback_log({"id": 7, "accounts": []})
+        self.assertLessEqual(len(cleaned), 15000)
+        self.assertTrue(cleaned.startswith("Error: network\n"))
+        self.assertTrue(cleaned.endswith("last line"))
+
     def test_local_preview_and_reconfirmation(self):
         body = {"type": "任务失败", "description": (
             "登录失败\nCookie: abc=secret\nBearer abc\nsession_id=secret\n"
@@ -67,6 +132,19 @@ class HubFeedbackTests(unittest.TestCase):
             log["legacy"] = True
             self.assertEqual(server.feedback_log(run), "")
 
+    def test_unicode_attachment_fits_hub_byte_limit(self):
+        with patch.object(server.http.client, "HTTPSConnection") as connect:
+            reply = connect.return_value.getresponse.return_value
+            reply.status = 201
+            reply.read.return_value = b'{"appId":"rewards","ticketCode":"FP-TEST-1234"}'
+            body = {"type": "界面问题", "description": "字" * 4000, "consent": True, "runLog": "📌" * 16000}
+            self.assertTrue(server.hub_feedback(body)["ok"])
+            raw = connect.return_value.request.call_args.args[2]
+            self.assertLess(len(raw), 200 * 1024)
+            parts = json.loads(raw)["diagnostics"]["runLog"]
+            self.assertEqual("".join(parts), body["runLog"])
+            self.assertTrue(all(len(chunk.encode("utf-16-le")) <= 8000 for chunk in parts))
+
     def test_submission_and_errors(self):
         body = {"type": "功能建议", "description": "增加筛选", "consent": True, "token": "unrelated"}
         with patch.object(server.http.client, "HTTPSConnection") as connect:
@@ -96,6 +174,20 @@ class HubFeedbackTests(unittest.TestCase):
                 self.assertFalse(server.hub_feedback(body)["ok"])
             conn.request.side_effect = TimeoutError()
             self.assertFalse(server.hub_feedback(body)["ok"])
+
+
+class AppearanceTests(unittest.TestCase):
+    def test_unrelated_preferences_do_not_switch_material(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, "PREFS_FILE", Path(directory) / "prefs.json"):
+            self.assertEqual(server.get_prefs()["finish"], "minimal")
+            server.save_prefs({"win": {"w": 1440, "h": 900}})
+            self.assertEqual(server.get_prefs()["finish"], "minimal")
+            for choice in ("liquid", "minimal"):
+                self.assertTrue(server.set_prefs({"finish": choice})["ok"])
+                server.save_prefs({"theme": "dark"})
+                self.assertEqual(server.get_prefs()["finish"], choice)
+            server.PREFS_FILE.write_text('{"finish":"silver"}', encoding="utf-8")
+            self.assertEqual(server.get_prefs()["finish"], "liquid")
 
 
 class DesktopTests(unittest.TestCase):
@@ -212,6 +304,39 @@ class DesktopTests(unittest.TestCase):
             desktop.save_geometry(self.window)
         self.assertEqual(server._read_prefs()["win"], {"x": -1250, "y": 40, "w": 1150, "h": 710})
         self.assertEqual(server._read_prefs()["theme"], "dark")
+
+    def test_frameless_size_does_not_shrink_on_restart(self):
+        self.enterContext(patch.object(desktop, "work_areas", return_value=[(0, 0, 1920, 1080)]))
+        form = self.window.native
+        for scale, requested in ((1, (1440, 900)), (1.25, (1440, 900)), (1.25, (1203, 781))):
+            with self.subTest(scale=scale, requested=requested):
+                desktop.PREFS.unlink(missing_ok=True)
+                if requested != desktop.DEFAULT_SIZE:
+                    server.save_prefs({"win": {"w": requested[0], "h": requested[1]}})
+                form._scale = scale
+                for _ in range(4):
+                    x, y, w, h = desktop.load_geometry()
+                    self.assertEqual((w, h), requested)
+                    form.Left, form.Top = int(x * scale), int(y * scale)
+                    # WinForms initially sizes a decorated form and then removes its border.
+                    form.Width, form.Height = int(w * scale) - 19, int(h * scale) - 48
+                    form.SetBounds.reset_mock()
+                    desktop.restore_frameless_size(self.window, w, h)
+                    left, top, form.Width, form.Height = form.SetBounds.call_args.args
+                    self.assertEqual((left, top), (form.Left, form.Top))
+                    desktop.restore_frameless_size(self.window, w, h)
+                    form.SetBounds.assert_called_once()
+                    self.window.x, self.window.y = x, y
+                    self.window.width, self.window.height = int(form.Width / scale), int(form.Height / scale)
+                    desktop.save_geometry(self.window)
+                    self.assertEqual((self.window.width, self.window.height), requested)
+
+    def test_frameless_restore_skips_non_normal_windows(self):
+        for state, fullscreen in (("Maximized", False), ("Minimized", False), ("Normal", True)):
+            self.window.native.WindowState = state
+            self.window.fullscreen = fullscreen
+            desktop.restore_frameless_size(self.window, 1440, 900)
+        self.window.native.SetBounds.assert_not_called()
 
     def test_os_maximize(self):
         self.window.native.WindowState = "Maximized"

@@ -35,10 +35,8 @@ jobs:
         shell: bash
         run: |
           bash install-linux.sh --with-deps
-          release_notes="docs/releases/${GITHUB_REF_NAME}.md"
-          if [ ! -s "$release_notes" ]; then
-            release_notes='docs/releases/v1.0.0.md'
-          fi
+          release_notes="docs/releases/v$(tr -d '\r\n' < VERSION).md"
+          test -s "$release_notes"
           tar --exclude='app/.git' --exclude='__pycache__' --exclude='assets/ui/silver-*.webp' \
             -czf RewardsPanel-linux-x64.tar.gz \
             VERSION LICENSE THIRD-PARTY-NOTICES.md README.md \
@@ -80,6 +78,7 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$PWD/browser"
           node - < "$GITHUB_WORKSPACE/tools/smoke-browser.cjs"
           node - < "$GITHUB_WORKSPACE/tools/smoke-network.cjs"
+          node "$GITHUB_WORKSPACE/tools/test-panel-ip.cjs"
           python3 "$GITHUB_WORKSPACE/tools/test-scheduler.py" "$bundle"
           python3 "$GITHUB_WORKSPACE/tools/test-account-switch.py" "$bundle"
           export REWARDS_DATA_DIR="$(mktemp -d)"
@@ -188,7 +187,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [linux, docker, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -229,4 +228,3 @@ jobs:
             dist/RewardsPanel-docker-amd64.tar.gz
             dist/RewardsPanel-windows-x64-lite.zip
           fail_on_unmatched_files: true
-

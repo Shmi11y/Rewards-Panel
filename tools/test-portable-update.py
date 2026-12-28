@@ -213,7 +213,7 @@ def check_upgrade(previous: Path, candidate: Path) -> None:
             assert rows[emails[0]]["hasProxy"] and rows[emails[0]]["proxyPort"] == "9"
             if upgraded:
                 assert [sample["balance"] for sample in status["balanceTrend"]] == [4098, 4101]
-                assert prefs["finish"] == "liquid"
+                assert prefs["finish"] == "minimal"  # The legacy fixture has no saved finish.
             assert api("/api/config")["items"]["headless"] is True
             runs = api("/api/runs")["runs"]
             assert len(runs) == 1 and runs[0]["points"] == 5 and runs[0]["accounts"] == events

@@ -160,6 +160,8 @@ def main():
     for invalid in ({"theme": "night"}, {"finish": True}, {"finish": "unknown"}, {"finish": "silver"}):
         assert not api("/api/prefs", invalid)["ok"]
     changes = {"theme": "auto", "finish": "minimal", "askOnClose": True, "keepInTray": True, "systemNotifications": False}
+    assert api("/api/prefs", {"onlyActive": False})["ok"]
+    assert api("/api/prefs")["finish"] == "minimal"
     assert api("/api/prefs", changes)["ok"]
     assert api("/api/prefs")["closeConfigured"]
     backup = api("/api/settings/backup")["backup"]
