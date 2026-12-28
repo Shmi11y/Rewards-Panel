@@ -79,6 +79,8 @@ jobs:
           node - < "$GITHUB_WORKSPACE/tools/smoke-browser.cjs"
           node - < "$GITHUB_WORKSPACE/tools/smoke-network.cjs"
           node "$GITHUB_WORKSPACE/tools/test-panel-ip.cjs"
+          node "$GITHUB_WORKSPACE/tools/test-panel-ui.cjs"
+          python3 "$GITHUB_WORKSPACE/tools/test-panel-data.py" "$bundle"
           python3 "$GITHUB_WORKSPACE/tools/test-scheduler.py" "$bundle"
           python3 "$GITHUB_WORKSPACE/tools/test-account-switch.py" "$bundle"
           export REWARDS_DATA_DIR="$(mktemp -d)"

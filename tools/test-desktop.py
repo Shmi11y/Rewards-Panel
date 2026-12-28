@@ -285,6 +285,22 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(worker.call_args.kwargs["target"], tray.open_panel)
             worker.return_value.start.assert_called_once()
 
+    def test_tray_does_not_promise_an_incorrect_schedule_action(self):
+        status = {"participation": "automatic", "mode": "daily", "daemonAlive": True, "nextRun": "12:05"}
+        tray = windows_tray.Tray(desktop.ICO, Mock(), lambda: status, None, None, Mock(), Mock(), open_rewards=None)
+        with patch.object(windows_tray, "win32gui") as gui:
+            gui.GetCursorPos.return_value = (0, 0)
+            gui.TrackPopupMenu.return_value = 0
+            for participation, alive, expected in (("automatic", True, "下次运行"),
+                                                   ("reminder", True, "下次提醒"),
+                                                   ("browser", True, "下次计划"),
+                                                   ("automatic", False, "下次计划")):
+                with self.subTest(participation=participation, alive=alive):
+                    status.update(participation=participation, daemonAlive=alive)
+                    gui.AppendMenu.reset_mock()
+                    tray._menu()
+                    self.assertIn(expected + "：12:05", [call.args[3] for call in gui.AppendMenu.call_args_list])
+
     def test_position_and_work_area(self):
         primary = (0, 0, 1600, 960)
         left = (-1400, 0, 0, 850)
@@ -987,6 +1003,27 @@ class WindowsStartAndUpdateTests(unittest.TestCase):
             self.client.check("1.0.0")
         self.assertEqual(self.client.status()["state"], "idle")
         self.assertFalse(self.client.install()["ok"])
+
+    def test_release_change_during_download_does_not_offer_stale_install(self):
+        def refresh(*_args):
+            with patch.object(updates, "check", return_value=({"ok": True}, None)):
+                self.client.check("1.0.0")
+            return True
+
+        self.target.write_bytes(self.data)
+        with patch.object(self.client, "_cached", side_effect=refresh), \
+                patch.object(updates, "prepare_rollback") as backup:
+            self.client._download(self.asset)
+            self.assertEqual(self.client.status()["state"], "failed")
+            backup.assert_not_called()
+
+        self.client._asset = self.asset
+        with patch.object(updates, "prepare_rollback", side_effect=refresh):
+            self.client._download(self.asset)
+            status = self.client.status()
+            self.assertEqual(status["state"], "failed")
+            self.assertIn("重新检查更新", status["msg"])
+            self.assertNotIn("rollback", status)
 
 
 if __name__ == "__main__":

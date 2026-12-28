@@ -78,7 +78,7 @@ async function test() {
 // Run the actual userscript without booting a page. No browser, network or disk-backed GM storage.
 const fixture = new vm.Script(source.replace('const PANEL_BRIDGE = null;', 'const PANEL_BRIDGE = {};')
     .split('    function boot()')[0] + `
-    globalThis.api = {loadState, saveState, blankState, todayStr, tabId, render, cardDone,
+    globalThis.api = {loadState, saveState, blankState, todayStr, tabId, render, cardDone, injectPanel,
         stopRun, pauseRun, startRun, onRewardsPage, panelProgress, connectionHeartbeat,
         flushPanelResult, startTicker};
     panel = fakeUI;
@@ -138,7 +138,7 @@ function scenario(cards = [], openTab = () => ({})) {
         assert.equal(finish.length, 1);
         return finish[0];
     }
-    return {a, fields, location, events, values, state, activity, runActivity, timers,
+    return {a, ctx, fields, location, events, values, state, activity, runActivity, timers,
         now: () => now, shift: ms => now += ms,
         claim: () => claim({ok: true, started: true, runId: 2, lease: 'b'.repeat(24)})};
 }
@@ -165,12 +165,18 @@ const checks = {
     },
     async controls() {
         const {a, fields, state} = scenario();
+        const visible = () => ['start','pause','stop','act'].filter(k=>!fields['[data-act="'+k+'"]'].hidden);
         a.pauseRun('手动暂停');
         assert.equal(a.loadState().paused, false);
         a.render();
         assert.equal(fields['[data-act="pause"]'].disabled, true);
+        assert.deepEqual(visible(), ['start','act']);
         state({running: true, phase: 'search'});
+        a.render();
+        assert.deepEqual(visible(), ['pause','stop']);
         a.pauseRun('手动暂停');
+        assert.deepEqual(visible(), ['start','stop']);
+        assert.equal(fields['[data-act="start"]'].disabled, false);
         assert.equal(fields['[data-act="start"]'].textContent, '继续');
         assert.equal(fields['[data-act="pause"]'].textContent, '停止');
     },
@@ -298,6 +304,56 @@ const checks = {
         assert.match(source, /data-o="miniMode"/);
         assert.match(source, /aria-label="拖动 Rewards 助手/);
         assert.match(source, /function panelTheme\(\)/);
+    },
+    async miniDragAndResize() {
+        const {a,ctx,values} = scenario();
+        const listeners = {}, fields = {}, classes = new Set();
+        const listen = (name,cb) => { listeners[name] = cb; };
+        const field = key => fields[key] ??= {style:{}, setAttribute(){}, addEventListener:listen,
+            classList:{add(){},remove(){}}, focus(){}};
+        const el = {style:{}, dataset:{}, querySelector:field, querySelectorAll:()=>[],
+            addEventListener:listen, classList:{add(){},remove(){},contains:k=>classes.has(k),
+                toggle(k,on){ if(on) classes.add(k); else classes.delete(k); }},
+            get offsetWidth(){return classes.has('mini')?68:360;},
+            get offsetHeight(){return classes.has('mini')?68:420;},
+            getBoundingClientRect(){return {left:parseFloat(this.style.left),top:parseFloat(this.style.top)};}
+        };
+        ctx.window = {innerWidth:1000,innerHeight:700};
+        ctx.addEventListener = listen;
+        ctx.GM_addStyle = ()=>{};
+        ctx.document.createElement = ()=>el;
+        ctx.document.body.appendChild = ()=>{};
+        values.set('ui_pos',{left:'1800px', top:'1100px'});
+        a.injectPanel();
+        const click = (act,detail=1)=>listeners.click({target:{closest:()=>({dataset:{act}})},detail});
+        const pos = ()=>[el.style.left,el.style.top];
+        assert.deepEqual(pos(), ['640px','280px']);
+        click('fold');
+        assert.equal(values.get('cfg').miniMode,true);
+        assert.deepEqual(pos(), ['932px','632px']);
+        const pointer = {pointerId:3,button:0,clientX:950,clientY:650,preventDefault(){}};
+        listeners.pointerdown(pointer);
+        listeners.pointermove({...pointer,clientX:800,clientY:500});
+        listeners.pointerup(pointer);
+        click('drag');
+        assert.ok(classes.has('mini'));
+        assert.deepEqual(pos(), ['782px','482px']);
+        assert.equal(values.get('ui_pos').left,'782px');
+        listeners.pointerdown(pointer);
+        listeners.pointerup(pointer);
+        click('drag');
+        assert.equal(values.get('cfg').miniMode,false);
+        assert.deepEqual(pos(), ['640px','280px']);
+        click('fold');
+        assert.equal(field('[data-o="miniMode"]').checked,true);
+        assert.deepEqual(pos(), ['782px','482px']);
+        ctx.window.innerWidth=600;
+        listeners.resize();
+        assert.deepEqual(pos(), ['532px','482px']);
+        listeners.keydown({key:'ArrowLeft',preventDefault(){}});
+        assert.equal(values.get('ui_pos').left,'517px');
+        click('drag',0);
+        assert.deepEqual(pos(), ['240px','280px']);
     },
     async successfulActivity() {
         const s = scenario([card('sample')]);

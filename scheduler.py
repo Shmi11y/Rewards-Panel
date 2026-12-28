@@ -118,10 +118,9 @@ def plan_daily(settings: dict, now: datetime, previous_poll: float | None, on_ti
 
     skipped = []
     launch = None
-    today_skipped = settings.get("skipDate") == today.isoformat()
     outside_workdays = weekdays_only and today.weekday() >= 5
     for slot in unresolved:
-        if today_skipped:
+        if run_history.schedule_skipped(settings, now, slot):
             reason = "手动选择今天跳过"
         elif outside_workdays:
             reason = "恢复时为非工作日"
@@ -181,7 +180,7 @@ def _loop() -> None:
 
                 # --- 重试判定 ---
                 if pending and (pending["slot"] < sched["activeAfter"] or
-                                sched.get("skipDate") == now.date().isoformat() or
+                                run_history.schedule_skipped(sched, now, pending["slot"]) or
                                 (sched["weekdaysOnly"] and now.weekday() >= 5)):
                     pending = None
                 if pending and pending["kind"] == "catch_up" and (

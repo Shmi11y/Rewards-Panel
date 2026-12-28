@@ -1331,6 +1331,14 @@ def valid_pause_deadline(value) -> bool:
     return type(value) in (int, float) and 0 < value < MAX_PAUSE_TIMESTAMP
 
 
+def schedule_skipped(settings: dict, now: datetime, slot: int | None) -> bool:
+    """A skipped day blocks both launches that day and later replays of its slots."""
+    day = settings.get("skipDate")
+    return bool(day) and (day == now.date().isoformat() or (
+        slot is not None and day == datetime.fromtimestamp(slot).date().isoformat()
+    ))
+
+
 def schedule_pause_state(settings: dict, now: float) -> tuple[bool, float | None]:
     if settings.get("paused") is not True:
         return False, None
@@ -1378,13 +1386,14 @@ def _run_browser_schedule(data: Path, run_id: int) -> None:
 def run(data: Path, source: str, scheduled_at: int | None = None, schedule_kind: str | None = None) -> int:
     if source in ("daily", "boot"):
         settings = _saved_schedule(data)
-        paused, deadline = schedule_pause_state(settings, time.time())
+        now = time.time()
+        paused, deadline = schedule_pause_state(settings, now)
         active_after = settings.get("activeAfter")
         past_plan = scheduled_at is not None and (
             (type(active_after) in (int, float) and scheduled_at < active_after)
             or (deadline is not None and scheduled_at < deadline)
         )
-        if paused or past_plan:
+        if paused or past_plan or (source == "daily" and schedule_skipped(settings, datetime.fromtimestamp(now), scheduled_at)):
             return 0 if source == "boot" else BUSY_EXIT
     mode = participation(data)
     run_id = _claim(data, source, scheduled_at, schedule_kind, mode=mode)

@@ -526,14 +526,15 @@ def _points_by_mask() -> tuple[dict, int | None]:
             if g:
                 balance = int(g.group(2))
                 if m:
-                    key = m.group(1)
+                    key = m.group(1).casefold()
                     out[key] = out.get(key, 0) + int(g.group(1))
     return out, balance
 
 
 def mask_of(email: str) -> str:
     local = email.split("@")[0]
-    return (local[:3] + "****") if len(local) > 3 else (local + "****")
+    # Match the engine logger, which keeps one character for short names.
+    return (local[:3] if len(local) > 3 else local[:1]) + "****"
 
 
 @lru_cache(maxsize=32)
@@ -653,6 +654,10 @@ def summary(history: list[dict] | None = None) -> dict:
     login_failures = run_history.account_login_failures(DATA_DIR)
     rejected = balance.rejected_sessions(DATA_DIR)
     points, current_balance = _points_by_mask()
+    # A shared log abbreviation only identifies the group. Count it once in
+    # the overall total and avoid attributing it to each member individually.
+    masks = Counter(mask_of(acc["email"]).casefold() for acc in data["accounts"])
+    total_points = sum(points.get(mask, 0) for mask in masks)
     balances = account_balances([acc["email"] for acc in data["accounts"]], history)
     now = time.time() * 1000
     items = []
@@ -662,6 +667,7 @@ def summary(history: list[dict] | None = None) -> dict:
         last_login = acc.get("lastLogin")
         last_verified = last_login if type(last_login) is int else 0
         key = acc["email"].casefold()
+        mask = mask_of(key)
         added = acc.get("addedAt")
         needs_login = (login_failures.get(key, 0) > last_verified or
                        rejected.get(key, 0) > max(last_verified, upd, added if type(added) is int else 0))
@@ -678,7 +684,7 @@ def summary(history: list[dict] | None = None) -> dict:
             "taskHold": hold["reason"] if hold else None,
             "taskHoldRun": hold.get("runId") if hold and type(hold.get("runId")) is int else None,
             "sessionHours": round((now - upd) / 3600000, 1) if upd else None,
-            "points": points.get(mask_of(acc["email"]), 0),
+            "points": None if masks[mask] > 1 and points.get(mask) else points.get(mask, 0),
             "balance": latest.get("balance"),
             "balanceSource": latest.get("source"),
             "balanceAt": latest.get("at"),
@@ -697,7 +703,7 @@ def summary(history: list[dict] | None = None) -> dict:
         })
     items.sort(key=lambda x: (not x["active"], not x["enabled"], x["email"]))
     return {"active": data.get("active"), "items": items,
-            "totalPoints": sum(i["points"] for i in items), "balance": current_balance}
+            "totalPoints": total_points, "balance": current_balance}
 
 
 # ---------------------------------------------------------------- 登录任务

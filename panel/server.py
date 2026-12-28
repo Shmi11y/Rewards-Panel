@@ -411,7 +411,9 @@ def set_config_batch(items: dict) -> dict:
     try:
         with _config_lock:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            _validate_task_values(items)
             _merge_task_settings(data, items)
+            _validate_delay_ranges({key: _dig(data, key) for key in STR_KEYS})
             _write_settings(CONFIG_FILE, data, indent=4)
         return {"ok": True, "changed": len(items)}
     except Exception as exc:  # noqa: BLE001
@@ -465,15 +467,7 @@ def _validate_delay_ranges(tasks: dict) -> None:
             raise ValueError(f"最大间隔不能小于最小间隔（{delay}）")
 
 
-def _validate_backup(body: dict) -> None:
-    if (not isinstance(body, dict) or set(body) != {"formatVersion", "tasks", "schedule", "interface"}
-            or type(body["formatVersion"]) is not int or body["formatVersion"] != BACKUP_FORMAT):
-        raise ValueError("无法识别的设置备份格式或版本")
-    tasks, plan, prefs = body["tasks"], body["schedule"], body["interface"]
-    if not WINDOWS and isinstance(plan, dict) and plan.get("mode") == "boot":
-        raise ValueError("此备份使用 Windows 开机计划，请先在原应用改为每日定时或手动")
-    if not isinstance(tasks, dict) or set(tasks).difference(ALL_KEYS):
-        raise ValueError("备份包含不支持的任务设置")
+def _validate_task_values(tasks: dict) -> None:
     for key, value in tasks.items():
         if key in CONFIG_KEYS:
             valid = type(value) is bool
@@ -485,6 +479,18 @@ def _validate_backup(body: dict) -> None:
             valid = 0 <= _duration_ms(value) <= _DURATION_LIMIT
         if not valid:
             raise ValueError(f"任务设置格式或取值不合法（{key}）")
+
+
+def _validate_backup(body: dict) -> None:
+    if (not isinstance(body, dict) or set(body) != {"formatVersion", "tasks", "schedule", "interface"}
+            or type(body["formatVersion"]) is not int or body["formatVersion"] != BACKUP_FORMAT):
+        raise ValueError("无法识别的设置备份格式或版本")
+    tasks, plan, prefs = body["tasks"], body["schedule"], body["interface"]
+    if not WINDOWS and isinstance(plan, dict) and plan.get("mode") == "boot":
+        raise ValueError("此备份使用 Windows 开机计划，请先在原应用改为每日定时或手动")
+    if not isinstance(tasks, dict) or set(tasks).difference(ALL_KEYS):
+        raise ValueError("备份包含不支持的任务设置")
+    _validate_task_values(tasks)
     _validate_delay_ranges(tasks)
 
     if (not isinstance(plan, dict) or not set(SCHEDULE_BACKUP_KEYS) <= set(plan)

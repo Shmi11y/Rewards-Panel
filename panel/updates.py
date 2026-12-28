@@ -328,14 +328,20 @@ class UpdateDownloads:
                 self._fetch_archive(asset, target)
             recovery = None
             recovery_error = None
+            stale_message = "发布信息已变化，请重新检查更新。"
             if self.root is not None and (self.root / "Rewards.exe").is_file():
+                with self._lock:
+                    if self._asset != asset:
+                        raise ValueError(stale_message)
+                    self._state.update(preparingRollback=True)
                 try:
-                    with self._lock:
-                        self._state.update(preparingRollback=True)
                     recovery = str(prepare_rollback(self.root, target, asset.tag))
                 except (OSError, ValueError, BadZipFile, RuntimeError) as error:
                     recovery_error = str(error)
             with self._lock:
+                # Another panel may have refreshed the offer during the download or snapshot.
+                if self._asset != asset:
+                    raise ValueError(stale_message)
                 self._saved = target
                 self._verified = asset
                 self._state.update(state="ready", path=str(target), rollback=recovery, rollbackError=recovery_error,
@@ -343,7 +349,7 @@ class UpdateDownloads:
         except (OSError, HTTPException, ValueError, BadZipFile, RuntimeError, EOFError, zlib.error) as error:
             message = str(error) if isinstance(error, ValueError) else "无法下载或保存更新包，请检查网络与磁盘空间"
             with self._lock:
-                self._state.update(state="failed", msg=message)
+                self._state.update(state="failed", msg=message, preparingRollback=False)
 
     def _fetch_archive(self, asset: Asset, target: Path) -> None:
         temporary = None

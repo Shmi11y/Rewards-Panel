@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Microsoft Rewards 每日任务助手
 // @namespace    brh.daily.tasks
-// @version      1.2.4
+// @version      1.2.5
 // @description  自动完成 Bing Rewards 每日搜索与每日活动：热搜与联想词双词源、高斯随机间隔、分组休息、拟人浏览、积分监控、风控自动暂停、跨天重置、多标签页锁、可视化控制台。
 // @match        *://www.bing.com/*
 // @match        *://cn.bing.com/*
@@ -33,7 +33,7 @@
 (function () {
     'use strict';
     const PANEL_BRIDGE = null;
-    const SCRIPT_VERSION = '1.2.4';
+    const SCRIPT_VERSION = '1.2.5';
 
     /* ============================================================
      * 0. 基础工具
@@ -1136,12 +1136,13 @@
  backdrop-filter:blur(24px) saturate(1.35);-webkit-backdrop-filter:blur(24px) saturate(1.35);
  border:1px solid rgba(255,255,255,.82);border-radius:28px;
  box-shadow:0 18px 48px rgba(22,75,139,.26),inset 0 1px rgba(255,255,255,.72);
- overflow:hidden;user-select:none;color-scheme:light;transition:width .2s ease,height .2s ease,border-radius .2s ease,box-shadow .2s ease}
+ display:flex;flex-direction:column;box-sizing:border-box;max-height:calc(100vh - 24px);
+ overflow:hidden;user-select:none;color-scheme:light;transition:border-radius .2s ease,box-shadow .2s ease}
 #brh-panel[data-theme="dark"]{color:#f8fbff;background:linear-gradient(145deg,rgba(21,66,132,.91),rgba(10,39,91,.91));
  border-color:rgba(188,226,255,.32);box-shadow:0 18px 48px rgba(0,16,54,.52),inset 0 1px rgba(255,255,255,.22);color-scheme:dark}
 #brh-panel *{box-sizing:border-box}
 #brh-panel button{font:inherit;color:inherit}
-#brh-panel .brh-head{display:flex;align-items:center;gap:10px;padding:18px 18px 13px}
+#brh-panel .brh-head{display:flex;flex:none;align-items:center;gap:10px;padding:18px 18px 13px}
 #brh-panel .brh-drag{width:42px;height:42px;flex:0 0 42px;border:0;border-radius:13px;
  display:grid;place-items:center;background:linear-gradient(145deg,#4fc3ff,#0874ef);color:#fff;font-size:28px;font-weight:800;
  letter-spacing:-2px;line-height:1;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;
@@ -1154,7 +1155,7 @@
  cursor:pointer;font-size:23px;line-height:1;opacity:.9;transition:background .15s ease,scale .15s ease}
 #brh-panel .brh-ico:hover{background:rgba(255,255,255,.24)}
 #brh-panel .brh-ico:active{scale:.94}
-#brh-panel .brh-body{padding:0 18px 16px}
+#brh-panel .brh-body{padding:0 18px 16px;min-height:0;overflow:auto;overscroll-behavior:contain}
 #brh-panel .brh-connect{display:flex;align-items:center;gap:9px;padding:2px 4px 13px;border-bottom:1px solid rgba(23,79,141,.22);font-size:16px;font-weight:650}
 #brh-panel .brh-status{display:none}
 #brh-panel[data-theme="dark"] .brh-connect{border-color:rgba(205,231,255,.34)}
@@ -1195,10 +1196,7 @@
 #brh-panel button.brh-btn:active:not(:disabled){scale:.97}
 #brh-panel button.brh-btn:disabled{opacity:.48;cursor:default}
 #brh-panel button.brh-btn.pri{color:#fff;background:linear-gradient(145deg,#27b9ff,#0871ee);border-color:rgba(92,211,255,.75);box-shadow:0 6px 15px rgba(0,112,239,.3),inset 0 1px rgba(255,255,255,.55)}
-#brh-panel .brh-btn[data-act="stop"]{display:none}
-#brh-panel.run .brh-btn[data-act="start"],#brh-panel.pause .brh-btn[data-act="start"]{display:none}
-#brh-panel.run .brh-btn[data-act="stop"],#brh-panel.pause .brh-btn[data-act="stop"]{display:block}
-#brh-panel.run .brh-btn[data-act="act"],#brh-panel.pause .brh-btn[data-act="act"]{display:none}
+#brh-panel .brh-btn[hidden]{display:none}
 #brh-panel .brh-log-toggle{width:100%;display:flex;align-items:center;gap:11px;padding:14px 5px 0;border:0;border-top:1px solid rgba(23,79,141,.22);
  background:transparent;color:inherit;font-size:17px;font-weight:700;cursor:pointer;text-align:left}
 #brh-panel[data-theme="dark"] .brh-log-toggle{border-color:rgba(205,231,255,.34)}
@@ -1229,10 +1227,11 @@
 #brh-panel.mini .brh-head{height:100%;padding:0;justify-content:center}
 #brh-panel.mini .brh-drag{width:48px;height:48px;flex-basis:48px;border-radius:15px}
 #brh-panel.mini .brh-title,#brh-panel.mini .brh-sp,#brh-panel.mini .brh-status-dot,#brh-panel.mini .brh-ico[data-act="cfg"],#brh-panel.mini .brh-body{display:none}
-#brh-panel.mini .brh-ico[data-act="fold"]{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;font-size:0;background:transparent}
-#brh-panel.mini .brh-ico[data-act="fold"]::after{content:'+';font-size:19px;position:absolute;right:4px;bottom:3px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.48);color:#12376b}
-#brh-panel.mini .brh-drag{cursor:pointer}
-@media (max-width:420px){#brh-panel{right:12px;bottom:12px;width:min(360px,calc(100vw - 24px));border-radius:23px}.brh-title{font-size:20px!important}}
+#brh-panel.mini .brh-ico[data-act="fold"]{display:none}
+#brh-panel.mini .brh-drag::after{content:'+';font-size:19px;position:absolute;right:4px;bottom:3px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#ddebff;color:#12376b}
+#brh-panel.mini .brh-drag:not(.dragging){cursor:pointer}
+@media (max-width:420px){#brh-panel{right:12px;bottom:12px;width:min(360px,calc(100vw - 24px));border-radius:23px}#brh-panel .brh-title{font-size:18px}}
+@media (max-width:360px){#brh-panel:not(.mini) .brh-head{padding-inline:10px;gap:5px}#brh-panel .brh-body{padding-inline:10px}#brh-panel .brh-timer{font-size:20px}#brh-panel .brh-stat-value{font-size:30px}}
 @media (prefers-reduced-motion:reduce){#brh-panel,#brh-panel *{transition:none!important}}
 `;
 
@@ -1246,6 +1245,18 @@
     }
 
     let panel = null;
+    let refitPanel = () => {};
+
+    function syncMini() {
+        const mini = !!cfg.miniMode;
+        panel.classList.toggle('mini', mini);
+        const fold = $('[data-act="fold"]', panel);
+        fold.setAttribute('aria-expanded', String(!mini));
+        const handle = $('.brh-drag', panel);
+        handle.setAttribute('aria-label', mini ? '展开 Rewards 助手，可拖动或用方向键移动' : '拖动 Rewards 助手，可用方向键移动');
+        $('[data-o="miniMode"]', panel).checked = mini;
+        refitPanel();
+    }
 
     function panelTheme() {
         const root = document.documentElement, body = document.body;
@@ -1313,47 +1324,70 @@
         document.body.appendChild(el);
         panel = el;
 
-        const toggleMini = (value) => {
-            const mini = value == null ? !el.classList.contains('mini') : !!value;
-            el.classList.toggle('mini', mini);
-            const fold = $('[data-act="fold"]', el);
-            if (fold) { fold.textContent = mini ? '+' : '−'; fold.setAttribute('aria-expanded', String(!mini)); }
-            cfg.miniMode = mini;
+        const toggleMini = () => {
+            cfg.miniMode = !cfg.miniMode;
+            syncMini();
             saveCfg();
+            handle.focus({preventScroll:true});
         };
         const handle = $('.brh-drag', el);
-        let drag = null;
+        let drag = null, moved = false;
+        let pos = store.get('ui_pos', null);
+        const remember = () => {
+            pos = {left:el.style.left, top:el.style.top};
+            store.set('ui_pos', pos);
+        };
         const moveTo = (left, top) => {
             const maxLeft = Math.max(0, window.innerWidth - el.offsetWidth), maxTop = Math.max(0, window.innerHeight - el.offsetHeight);
             el.style.left = clamp(left, 0, maxLeft) + 'px'; el.style.top = clamp(top, 0, maxTop) + 'px';
             el.style.right = 'auto'; el.style.bottom = 'auto';
         };
         handle.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0) return;
-            const r = el.getBoundingClientRect(); drag = {dx:e.clientX-r.left, dy:e.clientY-r.top};
+            if (e.button !== 0 || drag) return;
+            moved = false;
+            const r = el.getBoundingClientRect();
+            drag = {id:e.pointerId, x:e.clientX, y:e.clientY, left:r.left, top:r.top};
             handle.classList.add('dragging'); handle.setPointerCapture?.(e.pointerId); e.preventDefault();
         });
-        handle.addEventListener('pointermove', (e) => { if (drag) moveTo(e.clientX-drag.dx, e.clientY-drag.dy); });
-        const endDrag = () => { if (!drag) return; drag = null; handle.classList.remove('dragging'); store.set('ui_pos',{left:el.style.left,top:el.style.top}); };
+        handle.addEventListener('pointermove', (e) => {
+            if (!drag || drag.id !== e.pointerId) return;
+            const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+            if (!moved && Math.hypot(dx,dy) < 4) return;
+            moved = true;
+            moveTo(drag.left+dx, drag.top+dy);
+        });
+        const endDrag = (e) => {
+            if (!drag || drag.id !== e.pointerId) return;
+            drag = null;
+            handle.classList.remove('dragging');
+            if (moved) remember();
+        };
         handle.addEventListener('pointerup', endDrag); handle.addEventListener('pointercancel', endDrag); handle.addEventListener('lostpointercapture', endDrag);
         handle.addEventListener('keydown', (e) => {
             const step = e.shiftKey ? 40 : 15;
             if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
             const r = el.getBoundingClientRect(); e.preventDefault();
             moveTo(r.left + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0), r.top + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0));
-            store.set('ui_pos',{left:el.style.left,top:el.style.top});
+            remember();
         });
-        const pos = store.get('ui_pos', null);
-        if (pos?.left) { el.style.left=pos.left; el.style.top=pos.top; el.style.right='auto'; el.style.bottom='auto'; }
+        refitPanel = () => {
+            if (!pos || drag) return;
+            const left = parseFloat(pos.left), top = parseFloat(pos.top);
+            if (Number.isFinite(left) && Number.isFinite(top)) moveTo(left,top);
+        };
         const observer = () => { if (panel) panel.dataset.theme = panelTheme(); };
         try { globalThis.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', observer); } catch { /* ignore */ }
-        try { globalThis.addEventListener?.('resize', () => { if (!panel || !el.style.left) return; const r = el.getBoundingClientRect(); moveTo(r.left, r.top); }); } catch { /* ignore */ }
+        globalThis.addEventListener?.('resize', refitPanel);
+        if (typeof ResizeObserver === 'function') new ResizeObserver(refitPanel).observe(el);
 
         el.addEventListener('click', (e) => {
             const btn = e.target.closest('[data-act]');
             if (!btn) { if (el.classList.contains('mini')) toggleMini(false); return; }
             const act = btn.dataset.act;
-            if (act === 'drag') return;
+            if (act === 'drag') {
+                if (cfg.miniMode && (!moved || e.detail === 0)) toggleMini();
+                return;
+            }
             if (act === 'fold') toggleMini();
             else if (act === 'cfg') { $('.brh-cfg', el).classList.toggle('on'); syncCfgUI(); }
             else if (act === 'logs') { el.classList.toggle('logs-open'); btn.setAttribute('aria-expanded', String(el.classList.contains('logs-open'))); }
@@ -1364,7 +1398,7 @@
             else if (act === 'save') saveCfgFromUI();
         });
 
-        if (cfg.miniMode) toggleMini(true);
+        syncMini();
         syncCfgUI();
         render();
     }
@@ -1393,11 +1427,7 @@
         if (cfg.dwellMax < cfg.dwellMin) cfg.dwellMax = cfg.dwellMin;
         $$('[data-o]', panel).forEach((i) => { cfg[i.dataset.o] = i.checked; });
         saveCfg();
-        if (panel) {
-            panel.classList.toggle('mini', !!cfg.miniMode);
-            const fold = $('[data-act="fold"]', panel);
-            if (fold) { fold.textContent = cfg.miniMode ? '+' : '−'; fold.setAttribute('aria-expanded', String(!cfg.miniMode)); }
-        }
+        syncMini();
         syncCfgUI();
         log('设置已保存');
         render();
@@ -1430,7 +1460,7 @@
         const connection = $('[data-k="connection"]', panel);
         if (connection) connection.textContent = PANEL_BRIDGE || st.panelRun ? '面板已连接' : '脚本已就绪';
         const stateEl = $('[data-k="state"]', panel);
-        if (stateEl) stateEl.textContent = active ? (st.paused ? '已暂停' : '运行中') : st.phase === 'done' ? '已完成' : '待机';
+        if (stateEl) stateEl.textContent = st.paused ? '已暂停' : active ? '运行中' : st.phase === 'done' ? '已完成' : '待机';
         const activityEl = $('[data-k="activity"]', panel);
         if (activityEl) activityEl.textContent = st.phase === 'activity' ? '进行中' : st.actsKeys?.length ? '已打开' : '待开始';
 
@@ -1460,18 +1490,23 @@
 
         const startBtn = $('[data-act="start"]', panel);
         if (startBtn) {
+            startBtn.hidden = active && !st.paused && !claiming;
             startBtn.textContent = claiming ? '启动中' : st.paused ? '继续' : '开始';
             startBtn.disabled = claiming || (active && !st.paused);
         }
         const pauseBtn = $('[data-act="pause"]', panel);
         if (pauseBtn) {
+            pauseBtn.hidden = !claiming && (!active || st.paused);
             pauseBtn.textContent = st.paused || claiming ? '停止' : '暂停';
             pauseBtn.disabled = !claiming && (!!otherTab || (!active && !st.paused));
         }
         const actBtn = $('[data-act="act"]', panel);
-        if (actBtn) actBtn.disabled = active || st.paused || claiming;
+        if (actBtn) actBtn.hidden = actBtn.disabled = active || st.paused || claiming;
         const stopBtn = $('[data-act="stop"]', panel);
-        if (stopBtn) stopBtn.disabled = !claiming && (!!otherTab || (!active && !st.paused));
+        if (stopBtn) {
+            stopBtn.hidden = claiming || (!active && !st.paused);
+            stopBtn.disabled = !claiming && (!!otherTab || (!active && !st.paused));
+        }
     }
 
     /* ============================================================
@@ -1538,7 +1573,7 @@
         reg('🎯 立即做每日活动', startActivities);
         reg('⚙ 打开设置面板', () => {
             if (!cfg.showPanel) { cfg.showPanel = true; saveCfg(); injectPanel(); }
-            if (panel) { panel.classList.remove('mini'); cfg.miniMode = false; saveCfg(); $('.brh-cfg', panel).classList.add('on'); syncCfgUI(); render(); }
+            if (panel) { cfg.miniMode = false; saveCfg(); $('.brh-cfg', panel).classList.add('on'); syncMini(); syncCfgUI(); render(); }
         });
         reg('📊 打开 Rewards 面板', () => openRewards());
         reg('🗑 清除今日状态', () => clearToday());

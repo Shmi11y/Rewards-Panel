@@ -1942,6 +1942,7 @@ const PACE = {
   vslow: {smin:'6min',  smax:'12min', rmin:'6min',  rmax:'11min', visit:'20sec',
           hint:'要跑约 3 小时，一般跑不完。'},
 };
+let loadingConfig=false, savingConfig=false;
 let STATUS=null, CONFIG=null, DRAFT=null, taskPending='', PAGE='home', SCH_DIRTY=false, SCH_MODE='manual';
 let SCH_TIMES=['09:10'], SCH_GROUPS=[''], LOGS=[], DETAIL=null, PREFS={theme:'light',finish:'minimal',onlyActive:false,keepInTray:true}, LAST_DETAIL=0;
 let SCHEDULE_PAUSE_BUSY=false;
@@ -2097,8 +2098,8 @@ function renderParticipation(schedule,running){
   $('scheduleTitle').textContent=automatic||scriptScheduled?'自动运行':'定时提醒';
   $('schBootMode').textContent=automatic||scriptScheduled?'开机运行':'开机提醒';
   $('schRetryRow').hidden=!automatic;
-  $('schCatchLatest').textContent=automatic?'补最近一次':'补最近一次提醒';
-  $('schCatchLabel').textContent=automatic?'补跑时限':'补提醒时限';
+  $('schCatchLatest').textContent=automatic||scriptScheduled?'补最近一次':'补最近一次提醒';
+  $('schCatchLabel').textContent=automatic||scriptScheduled?'补跑时限':'补提醒时限';
   $('schCatchNote').textContent='补跑或补提醒的结果会写入运行记录。';
   $('scriptModeSetup').hidden=!browserMode||!windows;
   renderScriptAutomation(STATUS?.scriptAutomation);
@@ -2106,9 +2107,8 @@ function renderParticipation(schedule,running){
   $('taskBrowserTitle').textContent=windows?'并发':'浏览器与并发';
   for(const id of ['taskBrowserLabel','browserSel']) $(id).hidden=windows;
   $('btnInstall').hidden=STATUS?.app?.platform!=='linux';
-  $('taskConfig').disabled=!automatic;
   $('taskConfigHint').hidden=automatic;
-  $('cfgSave').disabled=!automatic;
+  syncConfigControls(automatic);
   document.querySelectorAll('.mode-options button[data-participation]').forEach(button=>{
     const selected=button.dataset.participation===mode;
     button.classList.toggle('on',selected);
@@ -2729,7 +2729,7 @@ function nav(page, logsFrom='about'){
   $('pageTitle').textContent = inConfig?'配置':{home:'积分总览',accounts:'账号',participation:'参与模式',settings:'任务设置',
     schedule:'定时计划',general:'通用设置',history:'运行记录',logs:'日志',about:'关于'}[page];
   document.querySelector('.content').scrollTop=0;
-  if(page==='settings') loadConfig();
+  if(page==='settings' && !Object.keys(configChanges()).length) loadConfig();
   if(page==='general') renderNoticePreferences(STATUS?.noticeMuted||[]);
   if(page==='participation'&&STATUS?.app?.platform==='windows') loadBrowserPreferences();
   if(page==='logs'){
@@ -3691,7 +3691,7 @@ function renderAccounts(acc, running){
   const failure=Number($('accFailure').value);
   if(failure) items=items.filter(a=>a.lastFailure>=Date.now()/1000-failure*86400);
   const sortBy=$('accSort')?$('accSort').value:'default';
-  if(sortBy==='points') items=items.slice().sort((a,b)=>b.points-a.points);
+  if(sortBy==='points') items=items.slice().sort((a,b)=>(b.points??-1)-(a.points??-1));
   else if(sortBy==='login') items=items.slice().sort((a,b)=>(b.lastLogin||0)-(a.lastLogin||0));
   else if(sortBy==='failure') items=items.slice().sort((a,b)=>(b.lastFailure||0)-(a.lastFailure||0));
   else if(sortBy==='email') items=items.slice().sort((a,b)=>a.email.localeCompare(b.email));
@@ -3707,8 +3707,11 @@ function renderAccounts(acc, running){
   }
   sel.disabled=switchingAccount||running||!allItems.length;
   $('accEmpty').style.display=items.length?'none':'block';
-  $('accSummary').textContent = items.length+' 个账号'+(items.length!==allItems.length?' / 共 '+allItems.length+' 个':'')
-    +(items.length?' · 今日合计 +'+fmt(items.reduce((sum,account)=>sum+account.points,0)):'');
+  const filtered=items.length!==allItems.length;
+  const total=filtered ? items.reduce((sum,a)=>sum+(a.points??0),0) : acc?.totalPoints;
+  const ambiguous=filtered && items.some(a=>a.points===null);
+  $('accSummary').textContent = items.length+' 个账号'+(filtered?' / 共 '+allItems.length+' 个':'')
+    +(!items.length?'':ambiguous?' · 部分账号日志缩写相同，无法单独合计':' · 今日合计 +'+fmt(total??0));
   if(!items.length){
     const filtered=String(!!allItems.length);
     if($('accEmpty').dataset.filtered!==filtered){
@@ -3755,7 +3758,7 @@ function renderAccounts(acc, running){
       +'<div class="em"><span class="account-status" style="color:'+sessionColor+'" title="'+esc(HOLD_REASONS[a.taskHold]||'')+'">'+sessionLabel+'</span>'+esc(a.email)+'</div></div></div>'
       +'<dl class="meta">'
       +'<div><dt>当前余额</dt><dd class="account-balance" title="'+esc(balanceLabel(a))+'">'+fmt(a.balance)+'</dd></div>'
-      +'<div><dt>今日得分</dt><dd style="color:var(--green)">'+(a.points?'+'+fmt(a.points):'—')+'</dd></div>'
+      +'<div><dt>今日得分</dt><dd style="color:var(--green)">'+(a.points===null?'<span title="日志中的账号缩写相同，积分仅计入总数">无法区分</span>':a.points?'+'+fmt(a.points):'—')+'</dd></div>'
       +'<div><dt>会话更新</dt><dd>'+(a.loggedIn?(a.sessionHours===0?'刚刚':esc(a.sessionHours)+' 小时前'):'—')+'</dd></div>'
       +'</dl><div class="acts">'
       +(a.active?'':'<button class="sm" data-act="switch" data-email="'+esc(a.email)+'">切换</button>')
@@ -3878,12 +3881,34 @@ function renderConfigPage(){
   $('clustersIn').value=DRAFT['clusters']||1;
 }
 
+function syncConfigControls(automatic=STATUS?.schedule?.participation==='automatic'){
+  $('taskConfig').disabled=!automatic||loadingConfig||!DRAFT;
+  $('cfgSave').disabled=$('taskConfig').disabled||savingConfig;
+  $('cfgReload').disabled=loadingConfig||savingConfig;
+}
+function configChanges(){
+  if(!CONFIG||!DRAFT) return {};
+  return Object.fromEntries(Object.entries(DRAFT).filter(([key,value])=>CONFIG.items[key]!==value));
+}
 async function loadConfig(){
+  if(loadingConfig||savingConfig) return false;
+  loadingConfig=true;
+  syncConfigControls();
   try{
-    CONFIG=await (await fetch('/api/config',{cache:'no-store'})).json();
-    DRAFT=Object.assign({}, CONFIG.items||{});
+    const response=await fetch('/api/config',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const data=await response.json();
+    if(!response.ok||data.error||!data.items) throw new Error(data.error||'无法读取任务设置');
+    CONFIG=data;
+    DRAFT={...data.items};
     renderConfigPage();
-  }catch(e){}
+    return true;
+  }catch(e){
+    toast(e.message||'无法读取任务设置');
+    return false;
+  }finally{
+    loadingConfig=false;
+    syncConfigControls();
+  }
 }
 
 async function post(path, body, signal){
@@ -3891,17 +3916,25 @@ async function post(path, body, signal){
   return r.json();
 }
 
+let logRequest=0, logError='';
 async function loadLogs(){
+  const source=$('logSource').value, request=++logRequest;
   try{
-    const source=$('logSource').value;
-    const d=await (await fetch('/api/logs?lines=800&source='+source,{cache:'no-store'})).json();
-    if(source!==$('logSource').value) return;
-    LOGS=d.lines||[];
-    $('logAcc').disabled=source!=='task';
-    if(source!=='task') $('logAcc').value='';
-    syncLogAccounts();
-    renderLogs();
-  }catch(e){}
+    const response=await fetch('/api/logs?lines=800&source='+source,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const d=await response.json();
+    if(request!==logRequest||source!==$('logSource').value) return;
+    if(!response.ok||d.error||!Array.isArray(d.lines)) throw new Error();
+    LOGS=d.lines;
+    logError='';
+  }catch{
+    if(request!==logRequest||source!==$('logSource').value) return;
+    LOGS=[];
+    logError='无法读取日志，请稍后刷新重试。';
+  }
+  $('logAcc').disabled=source!=='task';
+  if(source!=='task') $('logAcc').value='';
+  syncLogAccounts();
+  renderLogs();
 }
 
 function syncLogAccounts(){
@@ -3934,14 +3967,15 @@ function renderLogs(){
   const box = $('logBox');
   box.innerHTML = rows.length
     ? rows.map(r=>'<div class="lg '+r.lvl+'">'+esc(r.text)+'</div>').join('')
-    : '<div class="empty">' + (LOGS.length ? '没有匹配的日志，请调整筛选条件或关键词。' : '暂无日志，任务启动后将在这里显示。') + '</div>';
+    : '<div class="empty">' + (logError || (LOGS.length ? '没有匹配的日志，请调整筛选条件或关键词。' : '暂无日志。')) + '</div>';
+  $('logExport').disabled=!rows.length;
   $('logCount').textContent = rows.length + ' / ' + LOGS.length;
   if($('logFollow').checked) box.scrollTop = box.scrollHeight;
 }
 
 function exportLogs(){
-  if(!LOGS.length) return toast('没有日志');
   const rows=filteredLogs();
+  if(!rows.length) return toast('没有可导出的日志');
   const blob = new Blob(['\ufeff' + rows.map(r=>r.text).join('\r\n')], {type:'text/plain;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -4289,6 +4323,7 @@ document.querySelector('.about-links').onclick=e=>{
 $('openLiveTaskLogs').onclick=()=>{
   if($('logSource').value!=='task'){
     $('logSource').value='task';
+    logError='';
     LOGS=[];
     renderLogs();
   }
@@ -4722,11 +4757,18 @@ $('clustersIn').onchange=e=>{
   e.target.value=n; DRAFT['clusters']=n;
 };
 
-$('onlyActive').checked = localStorage.getItem('onlyActive')==='1';
-$('onlyActive').onchange=e=>{
+$('onlyActive').onchange=async({target})=>{
+  target.disabled=true;
   renderTaskControls();
-  fetch('/api/prefs',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({onlyActive:e.target.checked})}).catch(()=>{});
+  try{
+    await savePreference({onlyActive:target.checked});
+  }catch(error){
+    target.checked=!!PREFS.onlyActive;
+    renderTaskControls();
+    toast(error.message||'无法保存账号范围');
+  }finally{
+    target.disabled=false;
+  }
 };
 
 function closeBehavior(){
@@ -5073,19 +5115,26 @@ $('segPace').onclick=e=>{
   renderConfigPage();
 };
 $('browserSel').onchange=e=>{ DRAFT['browserChannel']=e.target.value; };
-$('cfgReload').onclick=()=>{ loadConfig(); toast('已重新载入'); };
+$('cfgReload').onclick=async()=>{ if(await loadConfig()) toast('已重新载入'); };
 $('cfgSave').onclick=async()=>{
-  if(!DRAFT||!CONFIG) return;
-  const items={};
-  Object.keys(DRAFT).forEach(k=>{
-    if(JSON.stringify(DRAFT[k])!==JSON.stringify(CONFIG.items[k])) items[k]=DRAFT[k];
-  });
+  if(savingConfig||loadingConfig||!DRAFT||!CONFIG) return;
+  const items=configChanges();
   const n=Object.keys(items).length;
   if(!n) return toast('没有改动');
-  const d=await post('/api/config/batch',{items});
-  if(!d.ok) return toast(d.msg||'保存失败');
-  CONFIG.items=Object.assign({},DRAFT);
-  toast('已保存 '+n+' 项');
+  savingConfig=true;
+  syncConfigControls();
+  try{
+    const d=await post('/api/config/batch',{items},AbortSignal.timeout(10000));
+    if(!d.ok) return toast(d.msg||'保存失败');
+    // An edit made while waiting for the server is still unsaved.
+    Object.assign(CONFIG.items,items);
+    toast('已保存 '+n+' 项'+(Object.keys(configChanges()).length?'，还有未保存的修改':''));
+  }catch{
+    toast('无法确认设置是否已保存，请重新载入或重试');
+  }finally{
+    savingConfig=false;
+    syncConfigControls();
+  }
 };
 let kernelTimer, kernelRequest=0;
 function clearKernelProxy(){
@@ -5550,27 +5599,37 @@ $('schSave').onclick=async()=>{
   const catchUpMode=$('schCatchUp').value;
   const catchUpMinutes=Number($('schCatchLimit').value);
   if(mode==='daily' && !times.length) return toast('至少保留一个时间点');
-  const cleaned=[];
-  for(const t of times){
-    const n=normTime(t);
-    if(!n) return toast('时间格式不对：'+t+'（用 24 小时制，如 09:10）');
-    cleaned.push(n);
-  }
-  if(mode==='daily' && catchUpMode==='latest' && (!Number.isInteger(catchUpMinutes) || catchUpMinutes<1 || catchUpMinutes>1440)){
-    return toast('补跑时限须为 1 到 1440 分钟');
-  }
-  if(new Set(cleaned).size!==cleaned.length) return toast('定时时间不能重复');
-  const payload={mode,times:cleaned,retry,weekdaysOnly:$('schWeekday').checked};
+  // A hidden, unfinished daily draft must not prevent turning the schedule off.
+  const payload={mode};
   if(mode==='daily'){
+    const cleaned=[];
+    for(const t of times){
+      const n=normTime(t);
+      if(!n) return toast('时间格式不对：'+t+'（用 24 小时制，如 09:10）');
+      cleaned.push(n);
+    }
+    if(catchUpMode==='latest' && (!Number.isInteger(catchUpMinutes) || catchUpMinutes<1 || catchUpMinutes>1440)){
+      return toast('补跑时限须为 1 到 1440 分钟');
+    }
+    if(new Set(cleaned).size!==cleaned.length) return toast('定时时间不能重复');
+    Object.assign(payload,{times:cleaned,retry,weekdaysOnly:$('schWeekday').checked});
     payload.groups=Object.fromEntries(cleaned.map((slot,i)=>[slot,(SCH_GROUPS[i]||'').trim()]).filter(([,group])=>group));
     payload.catchUpMode=catchUpMode;
     if(catchUpMode==='latest') payload.catchUpMinutes=catchUpMinutes;
   }
   if(mode!=='manual' && STATUS?.schedule?.participation==='automatic' && !await confirmRisk()) return;
-  const d=await post('/api/schedule',payload);
+  let d;
+  $('segMode').inert=$('timeRow').inert=$('schSave').disabled=true;
+  try{
+    d=await post('/api/schedule',payload,AbortSignal.timeout(15000));
+  }catch{
+    return toast('未能确认定时计划是否保存，请检查计划后重试');
+  }finally{
+    $('segMode').inert=$('timeRow').inert=$('schSave').disabled=false;
+  }
   if(!d.ok) return toast(d.msg||'保存失败');
   SCH_DIRTY=false;
-  toast(mode==='manual'?'已关闭定时计划':(mode==='daily'?'已设为每天 '+times.join('、'):d.participation==='automatic'?'已设为开机自动':'已设为开机提醒'));
+  toast(mode==='manual'?'已关闭定时计划':(mode==='daily'?'已设为每天 '+d.times.join('、'):d.participation==='automatic'?'已设为开机自动':'已设为开机提醒'));
   renderSchedule(d); tick();
 };
 
@@ -5756,8 +5815,9 @@ $('dSearch').oninput = () => renderDetail(STATUS);
 $('dOnlyGain').onchange = () => renderDetail(STATUS);
 $('dExport').onclick = exportCsv;
 
-$('logSource').onchange=()=>{ LOGS=[]; renderLogs(); loadLogs(); };
-$('logLevel').onchange = () => renderLogs();
+$('logSource').onchange=()=>{ LOGS=[]; logError=''; renderLogs(); loadLogs(); };
+$('logAcc').onchange=$('logLevel').onchange=renderLogs;
+$('logFollow').onchange=()=>{ if($('logFollow').checked) $('logBox').scrollTop=$('logBox').scrollHeight; };
 $('logSearch').oninput = () => renderLogs();
 $('logExport').onclick = exportLogs;
 

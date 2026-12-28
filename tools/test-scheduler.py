@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+import json
 import os
 from pathlib import Path
 import sys
@@ -52,6 +53,33 @@ class SchedulerTests(unittest.TestCase):
         done = {"2026-12-31": ["23:59"]}
         self.assertEqual(self.plan(5, -15, done=done, skipDate="2026-12-31"), ([], (0, "on_time")))
         self.assertEqual(self.plan(5, -15, done=done, skipDate="2027-01-01"), ([0], None))
+
+    def test_edited_slot_on_skipped_day_is_not_replayed_after_midnight(self):
+        plan = dict(times=["23:59"], done={"2026-12-31": ["23:55"]}, skipDate="2026-12-31")
+        self.assertEqual(self.plan(3, **plan), ([-60], None))
+        self.assertEqual(self.plan(3, -17, **plan), ([-60], None))
+
+    def test_skip_after_dispatch_blocks_claim_and_retry(self):
+        with patch.object(history, "_claim", return_value=None) as claim, \
+                patch.object(history.time, "time", return_value=self.slot + 3):
+            for day in ("2026-12-31", "2027-01-01"):
+                schedule.save(dict(self.settings, skipDate=day))
+                for kind in ("on_time", "catch_up", "retry"):
+                    self.assertEqual(history.run(self.data, "daily", self.slot - 60, kind), history.BUSY_EXIT)
+            claim.assert_not_called()
+            schedule.save(dict(self.settings, skipDate="2026-12-31"))
+            history.run(self.data, "daily", self.slot, "on_time")
+            claim.assert_called_once()
+
+    def test_history_aggregates_each_account_once(self):
+        events = [{"type": "accounts", "emails": ["A@example.com", "b@example.com"]},
+                  {"type": "success", "email": "a@example.com", "points": 8},
+                  {"type": "success", "email": "b@example.com", "points": -8},
+                  {"type": "run_ended", "failed": False}]
+        (self.data / "events.jsonl").write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
+        status, accounts, points, _ = history._results(self.data, 0)
+        self.assertEqual((status, len(accounts), points), ("success", 2, 0))
+        self.assertEqual(history._points_outcome(status, points, accounts), "net_zero")
 
     def test_weekend_and_next_weekday(self):
         self.mid = datetime(2027, 1, 2)  # Saturday

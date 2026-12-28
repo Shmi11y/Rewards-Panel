@@ -130,6 +130,10 @@ class Tray:
             win32gui.AppendMenu(menu, win32con.MF_STRING, self.REWARDS, "打开微软 Rewards")
             deadline = status.get("pauseUntil")
             label = "下次运行" if status.get("participation") == "automatic" else "下次提醒"
+            # The schedule endpoint does not distinguish script triggers from reminders.
+            if status.get("participation") == "browser" or (
+                    status.get("mode") == "daily" and status.get("daemonAlive") is False):
+                label = "下次计划"
             info = f"暂停至：{deadline or '手动恢复'}" if enabled and paused else f"{label}：{next_run or '—'}"
             if status.get("participation") == "pending":
                 info = "请在面板选择参与模式"
