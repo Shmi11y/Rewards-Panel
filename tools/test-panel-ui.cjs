@@ -29,11 +29,98 @@ const lines = [
 ];
 const prefs = {theme:'light',finish:'minimal',onlyActive:false};
 const config = {clusters:1, headless:true, 'workers.doDailySet':true};
+const loginDiagnostic = '最近一次登录异常\n浏览器：Microsoft Edge\n阶段：打开 Rewards\n错误：ERR_NAME_NOT_RESOLVED';
 const responses = {
     '/api/status':status, '/api/actions':{actions}, '/api/runs':{runs:[run]},
     '/api/prefs':prefs, '/api/config':{items:config}, '/api/logs':{lines},
     '/api/ui':{ok:true}, '/api/notifications':{notifications:[],unread:0,muted:[]},
+    '/api/accounts/login':{ok:true,job:'fixture'},
+    '/api/login-status':{state:'failed',msg:'无法解析 Rewards 域名'},
 };
+
+async function testLoginFeedback(page) {
+    const preview = async () => {
+        await page.click('#prepareFeedback');
+        await page.waitForSelector('#feedbackPreview');
+        return page.inputValue('#feedbackDraft');
+    };
+    await page.locator('#accGrid [data-act=login]').first().click();
+    await page.click('#accountLoginFeedback button');
+    assert.equal(await page.inputValue('#feedbackType'),'登录问题');
+    assert.equal(await page.inputValue('#feedbackDescription'),'登录失败：无法解析 Rewards 域名');
+    assert(await page.isVisible('#feedbackLoginHint'));
+    assert(!await page.isChecked('#feedbackIncludeReport'));
+    const draft=await preview();
+    assert(draft.includes(loginDiagnostic));
+    assert(!draft.includes(first));
+    assert(await page.isDisabled('#hubSend'));
+    await page.check('#hubConsent');
+    await page.fill('#feedbackDraft',draft.replace(loginDiagnostic,'').trimEnd());
+    assert(!await page.isChecked('#hubConsent'));
+    assert(await page.isDisabled('#hubSend'));
+    assert(await page.isHidden('#openFeedbackIssue'));
+    await page.click('#checkFeedbackLinks');
+    await page.waitForSelector('#openFeedbackIssue');
+    assert(!(await page.inputValue('#feedbackDraft')).includes('最近一次登录异常'));
+    await page.check('#feedbackIncludeReport');
+    assert.equal((await preview()).split('最近一次登录异常').length-1,1);
+    await page.uncheck('#feedbackIncludeReport');
+    await page.selectOption('#feedbackType','余额问题');
+    assert(await page.isHidden('#feedbackLoginHint'));
+    assert(!(await preview()).includes('最近一次登录异常'));
+    await page.selectOption('#feedbackType','登录问题');
+    await page.fill('#feedbackRunId','1');
+    assert(await page.isHidden('#feedbackLoginHint'));
+    const runDraft=await preview();
+    assert(runDraft.includes('运行编号：1') && !runDraft.includes('最近一次登录异常'));
+    await page.click('#feedbackDialog form[method=dialog] button');
+    responses['/api/login-status']={state:'failed',confirmationPending:true,msg:'服务返回 HTTP 503，请稍后重试'};
+    await page.locator('#accGrid [data-act=login]').first().click();
+    await page.waitForSelector('#accountLoginFeedback:has-text("面板未确认登录")');
+    const failure = await page.textContent('#accountLoginFeedback');
+    assert(failure.includes('本次未保存') && failure.includes('503') && !failure.includes('登录失败'));
+    responses['/api/login-status']={state:'saved',balanceSaved:false,deferSync:true,msg:'登录成功，余额待确认'};
+    await page.locator('#accGrid [data-act=login]').first().click();
+    await page.waitForSelector('#toast:has-text("登录成功，余额待确认")');
+    assert(await page.isHidden('#accountLoginFeedback'));
+}
+
+async function testLoginPage(browser) {
+    // All pages and API responses here are static local fixtures.
+    const {waitForLogin} = require(path.join(root,'login.js'));
+    const context = await browser.newContext({serviceWorkers:'block'});
+    const base = 'https://rewards.bing.com';
+    let apiCalls = 0;
+    const html = '<html><meta charset="utf-8"><body>2,107<br>金牌会员<br>可用积分：2,107<br>兑换</body></html>';
+    try {
+        await context.route('**/*', async route=>{
+            const url = new URL(route.request().url());
+            if (url.origin !== base) return route.abort();
+            if (url.pathname === '/api/getuserinfo') {
+                apiCalls++;
+                return route.fulfill({status:503, body:'temporary failure'});
+            }
+            return route.fulfill({contentType:'text/html;charset=utf-8',body:url.pathname==='/earn'?'Loading':html});
+        });
+        const page = await context.newPage();
+        const fixture = {cookies:async()=>[{name:'RPSSecAuth'}], newPage:()=>context.newPage()};
+        await page.goto(base+'/');
+        const confirmed = {dashboardLogin:true, points:null};
+        assert.deepEqual(await waitForLogin(page,fixture,Date.now()+9000,[]),confirmed);
+        assert.equal(apiCalls,0);
+        await page.goto(base+'/earn');
+        const trace = [];
+        assert.deepEqual(await waitForLogin(page,fixture,Date.now()+20000,trace),confirmed);
+        assert.equal(apiCalls,2);
+        assert.equal(context.pages().length,1);
+        assert.equal(page.url(),base+'/earn');
+        assert(trace.some(s=>s.stage==='primary' && s.status===503));
+        assert(trace.some(s=>s.stage==='dashboard' && s.status===200));
+        console.log('PASS real browser home and dashboard confirmation with unavailable API (isolated fixtures)');
+    } finally {
+        await context.close();
+    }
+}
 
 async function testGlass(page) {
     const surface = selector => page.$eval(selector, async el => {
@@ -116,6 +203,12 @@ async function test(page) {
         if(url.origin!==origin) return route.abort();
         if(p==='/') return route.fulfill({body:html,contentType:'text/html;charset=utf-8'});
         if(p.startsWith('/assets/')) return route.fulfill({path:path.join(root,p)});
+        if(p==='/api/feedback'){
+            const selected=url.searchParams.get('run') ? run : null;
+            const report=url.searchParams.get('report')==='1' ? '脱敏报告\n'+(selected?'':loginDiagnostic) : '';
+            return route.fulfill({json:{platform:'Windows',browser:'msedge',mode:'reminder',run:selected,loginDiagnostic,report}});
+        }
+        if(p==='/api/feedback/preview') return route.fulfill({json:{ok:true,description:req.postDataJSON().description}});
         if(p==='/api/schedule' && req.method()==='POST') {
             scheduleBody=req.postDataJSON();
             Object.assign(schedule,scheduleBody);
@@ -150,6 +243,7 @@ async function test(page) {
     assert(await page.isHidden('#startupIssue'));
     await click('header [data-nav=accounts]');
     check((await text('#accSummary')).includes('+7'),'combined points');
+    await testLoginFeedback(page);
     await page.fill('#accSearch','sam1');
     check((await text('#accSummary')).includes('无法单独合计'),'ambiguous filtered score');
     await page.fill('#accSearch','');
@@ -236,11 +330,14 @@ async function test(page) {
     await testGlass(page);
     assert.deepEqual(errors,[]);
     assert.deepEqual(failures,[]);
-    console.log('PASS panel accounts, history, log filters and export, schedules, settings, delayed writes and glass surfaces');
+    console.log('PASS panel accounts, login feedback, history, log filters and export, schedules, settings, delayed writes and glass surfaces');
 }
 
 (async()=>{
     const browser=await chromium.launch({headless:true});
-    try { await test(await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'})); }
+    try {
+        await testLoginPage(browser);
+        await test(await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}));
+    }
     finally { await browser.close(); }
 })().catch(error=>{ console.error(error); process.exitCode=1; });

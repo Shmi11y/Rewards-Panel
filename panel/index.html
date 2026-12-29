@@ -1214,6 +1214,7 @@
             </div>
           </div>
         </div>
+        <p class="sub health-feedback" id="accountLoginFeedback" role="status" hidden></p>
         <div class="grid" id="accGrid"></div>
         <div class="card empty" id="accEmpty" role="status">正在读取账号…</div>
       </section>
@@ -1843,9 +1844,10 @@
     <datalist id="feedbackRecent"></datalist>
     <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeLog">附上该次运行的脱敏日志（最近 100 行，可在预览中删改）</label>
     <div class="inline">
-      <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeReport">附上脱敏诊断摘要（含本机最近一次余额同步异常）</label>
+      <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeReport"><span>附上完整脱敏报告（含最近的余额同步异常<span id="feedbackReportLogin">和登录异常</span>）</span></label>
       <button class="primary" id="prepareFeedback" type="submit">预览反馈</button>
     </div>
+    <p class="sub" id="feedbackLoginHint" hidden>如有记录，预览中会附上最近一次登录异常的时间、浏览器、失败阶段和脱敏错误信息。可在正文中删除，不会自动发送。</p>
   </form>
   <p class="sub card-actions" id="feedbackStatus" role="status"></p>
   <div id="feedbackPreview" class="card-actions" hidden>
@@ -3370,7 +3372,7 @@ $('runHistoryList').onclick=async event=>{
   try{
     if(action==='login'){
       historyFeedback('正在打开 '+email+' 的登录窗口…');
-      await doLogin(email, endpoint, historyFeedback);
+      await doLogin(email, endpoint, $('runHistoryFeedback'));
     }else{
       historyFeedback(action==='retry-all'?'正在启动批量重试…':'正在重试 '+email+'…');
       const result=await post(endpoint,{email});
@@ -4251,8 +4253,13 @@ function resetHubConsent(){
   $('hubSend').disabled=true;
   if(!$('hubConsent').disabled) $('hubResult').textContent='';
 }
+function includeLoginDiagnostic(){
+  return $('feedbackType').value==='登录问题' && !$('feedbackRunId').value.trim();
+}
 function resetFeedbackPreview(){
   resetHubConsent();
+  $('feedbackLoginHint').hidden=!includeLoginDiagnostic();
+  $('feedbackReportLogin').hidden=Boolean($('feedbackRunId').value.trim());
   feedbackRequest++;
   $('prepareFeedback').disabled=false;
   $('feedbackLog').value='';
@@ -4260,7 +4267,7 @@ function resetFeedbackPreview(){
   $('feedbackPreview').hidden=true;
   $('feedbackStatus').textContent='';
 }
-function openFeedback(runId='',type='任务失败'){
+function openFeedback(runId='',type='任务失败',description=''){
   const dialog=$('feedbackDialog');
   if(dialog.open) return;
   for(const el of $('feedbackForm').elements) el.disabled=false;
@@ -4278,6 +4285,7 @@ function openFeedback(runId='',type='任务失败'){
   $('feedbackRunId').value=runId;
   $('feedbackType').value=type;
   $('feedbackIncludeReport').checked=Boolean(runId);
+  $('feedbackDescription').value=description;
   resetFeedbackPreview();
   $('feedbackDraft').value='';
   dialog.showModal();
@@ -4448,6 +4456,7 @@ $('feedbackForm').onsubmit=async event=>{
       lines.push('当前浏览器设置：'+(BROWSER_LABELS[context.browser]||BROWSER_LABELS.default));
     }
     if(context.report) lines.push('',context.report.trimEnd());
+    else if(!run && includeLoginDiagnostic() && context.loginDiagnostic) lines.push('',context.loginDiagnostic.trimEnd());
     feedbackEmail=context.email;
     const preview=await post('/api/feedback/preview',{description:lines.join('\n')},AbortSignal.timeout(5000));
     if(request!==feedbackRequest||!$('feedbackDialog').open) return;
@@ -4940,11 +4949,27 @@ async function readPanelStatus(){
   return false;
 }
 
-async function doLogin(email, endpoint='/api/accounts/login', feedback=toast, existingOnly=false){
+async function doLogin(email, endpoint='/api/accounts/login', output=null, existingOnly=false){
+  function feedback(message,failed=false){
+    if(!output) toast(message,failed?'failed':'info');
+    if(!output && !failed) return;
+    const notice=output||$('accountLoginFeedback');
+    notice.hidden=false;
+    notice.textContent=message;
+    if(failed){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='ghost sm';
+      button.textContent='反馈登录问题';
+      button.onclick=()=>openFeedback('','登录问题',message);
+      notice.append(' ',button);
+    }
+  }
   let result;
   try{ result=await post(endpoint,existingOnly?{email,existingOnly}:{email},AbortSignal.timeout(12000)); }
   catch(error){ feedback('无法打开登录窗口，请重试。'); return false; }
   if(!result.ok){ feedback(result.msg||'启动失败'); return false; }
+  $('accountLoginFeedback').hidden=true;
   feedback('正在打开登录窗口，请在浏览器中完成登录');
   const deadline=Date.now()+((result.timeout||1080)+15)*1000;
   return new Promise(resolve=>{
@@ -4975,7 +5000,9 @@ async function doLogin(email, endpoint='/api/accounts/login', feedback=toast, ex
         if(status.state==='saved' && status.balanceSaved===false) await tick();
         const refresh=status.state==='saved' && status.balanceSaved===false && !status.deferSync && desktopMode
           && STATUS?.app?.platform==='windows' && status.email?.toLowerCase()===STATUS?.accounts?.active?.toLowerCase();
-        feedback(status.state==='saved'?(refresh?'登录成功，正在同步余额':status.msg||'登录成功'):'登录失败：'+(status.msg||'窗口已关闭'));
+        if(status.state==='saved') feedback(refresh?'登录成功，正在同步余额':status.msg||'登录成功');
+        else if(status.confirmationPending) feedback('面板未确认登录，本次未保存。'+status.msg,true);
+        else feedback('登录失败：'+(status.msg||'窗口已关闭'),status.state==='failed');
         if(refresh){
           const synced=await syncBalance(status.email,{announce:false});
           if(synced?.state==='ready') feedback('登录成功，余额已同步');
@@ -5423,7 +5450,7 @@ $('healthAccounts').onclick=async event=>{
   $('healthFeedback').textContent='正在打开登录窗口…';
   renderHealthAccounts(STATUS?.accounts?.items||[]);
   try{
-    await doLogin(email,'/api/accounts/login',message=>{ $('healthFeedback').textContent=message; },true);
+    await doLogin(email,'/api/accounts/login',$('healthFeedback'),true);
   }finally{
     healthLoginEmail=null;
     await tick();
@@ -5794,7 +5821,7 @@ $('accountBulkActions').onclick=async event=>{
     if(action==='relogin'){
       let saved=0;
       for(const account of targets){
-        if(await doLogin(account.email,'/api/accounts/login',toast,true)) saved++;
+        if(await doLogin(account.email,'/api/accounts/login',null,true)) saved++;
       }
       toast('登录成功 '+saved+'/'+targets.length+' 个账号');
     }else{

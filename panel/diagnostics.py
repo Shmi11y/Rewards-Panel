@@ -13,6 +13,7 @@ from panel import balance
 LOG_WINDOW = 64 * 1024
 REPORT_FIELDS = (
     "便携版和任务引擎版本",
+    "本次打开面板后最近一次登录异常的时间、阶段、实际浏览器、HTTP 状态和错误分类",
     "最近一次余额同步异常的时间、阶段、HTTP 状态、网络错误分类，以及移动端授权异常和受影响的任务",
     "启动时间、已知启动阶段、下载组件与百分比、失败分类",
     "最近一次失败或中断的时间、来源、结果、退出码、已知失败分类及账号结果数量",
@@ -208,7 +209,7 @@ def run_error_summary(data: Path, run: dict, first_error: str | None) -> str:
 
 
 def make_report(root: Path, data: Path, portable_version: str | None, engine_version: str,
-                *, run: dict | None = None) -> str:
+                *, run: dict | None = None, login_diagnostic: str = "") -> str:
     engine = engine_version if re.fullmatch(r"v?[0-9]{1,9}(?:\.[0-9]{1,9}){2,3}", engine_version) else "未知"
     lines = [
         "Rewards Panel 脱敏诊断报告",
@@ -218,6 +219,8 @@ def make_report(root: Path, data: Path, portable_version: str | None, engine_ver
         "", f"运行 #{run['id']} 摘要" if run else "最近一次运行失败摘要",
         *_run_summary(data, run),
     ]
+    if login_diagnostic and run is None:
+        lines.extend(("", login_diagnostic))
     if failure := balance.last_failure(data):
         lines.extend(("", "本机最近一次余额同步异常（独立于任务记录）", failure))
     return "\n".join(lines) + "\n"

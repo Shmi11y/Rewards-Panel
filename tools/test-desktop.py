@@ -666,8 +666,11 @@ class LoginBalanceTests(unittest.TestCase):
         timed_out = self.login(subprocess.TimeoutExpired("fixture", 1080))
         self.assertEqual(timed_out["state"], "failed")
         self.assertIn("超时", timed_out["msg"])
+        self.assertIn("超时", self.account.last_login_diagnostic())
+        self.assertNotIn("fixture", self.account.last_login_diagnostic())
         saved = self.login({"ok": True, "stage": "saved", "cookies": 1, "points": 0})
         self.assertTrue(saved["balanceSaved"])
+        self.assertEqual(self.account.last_login_diagnostic(), "")
         self.assertEqual(self.balance.recent(server.DATA_DIR)[self.email.lower()]["balance"], 0)
 
     def test_login_missing_balance_and_proxy_failure(self):
@@ -676,6 +679,90 @@ class LoginBalanceTests(unittest.TestCase):
         self.assertFalse(saved["balanceSaved"])
         result = self.login({"ok": False, "reason": "proxy_auth"})
         self.assertEqual(result["msg"], self.balance.MESSAGES["proxy_auth"])
+
+    def login_report(self, path="/api/feedback"):
+        request = Mock(path=path)
+        with patch.object(server, "ROOT", server.DATA_DIR):
+            server.Handler._route_get(request)
+        status, body, _ = request._send.call_args.args
+        self.assertEqual(status, 200)
+        return json.loads(body)
+
+    def test_login_failure_report_and_recovery(self):
+        self.assertEqual(self.login_report()["loginDiagnostic"], "")
+        step = {"stage": "primary", "status": 503, "reason": "network"}
+        result = self.login({"ok": False, "reason": "network", "diagnostic": {
+            "stage": "confirm", "browser": "chrome", "trace": [
+                {"stage": "rewards", "status": 200}, step, step,
+                {"stage": "flyout", "code": "ERR_CONNECTION_RESET"}, step]}})
+        self.assertEqual(result["state"], "failed")
+        self.assertNotIn("_diagnostic", result)
+        self.assertTrue(result["confirmationPending"])
+        self.assertIn("确认", result["msg"])
+        self.assertIn("503", result["msg"])
+        self.assertNotIn("TUN", result["msg"])
+        feedback = self.login_report()
+        self.assertNotIn("report", feedback)
+        summary = feedback["loginDiagnostic"]
+        self.assertRegex(summary, r"^最近一次登录异常.*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")
+        for label in ("确认", "Chrome", "HTTP 503", "ERR_CONNECTION_RESET"):
+            self.assertEqual(summary.count(label), 1, summary)
+        self.assertNotIn(self.email, summary)
+        self.assertEqual(server.feedback_text(summary), summary)
+        for path in ("/api/diagnostics", "/api/feedback?report=1"):
+            self.assertEqual(self.login_report(path)["report"].count(summary), 1)
+        run = {"id": 7, "mode": "engine", "startedAt": 1, "source": "manual", "status": "failed",
+               "scheduleKind": "", "exitCode": 1, "engineBrowser": "msedge", "startupHelp": None,
+               "script": None, "reason": "", "accounts": []}
+        with patch.object(server, "run_record", return_value=run):
+            scoped = self.login_report("/api/feedback?run=7&report=1")
+            self.assertEqual(scoped["loginDiagnostic"], "")
+            self.assertNotIn(summary, scoped["report"])
+        with patch.object(server, "run_record", return_value=None):
+            self.assertEqual(self.login_report("/api/feedback?run=7")["loginDiagnostic"], "")
+        self.login({"ok": True, "stage": "saved", "cookies": 1, "points": None, "balanceReason": "network"})
+        self.assertEqual(self.login_report()["loginDiagnostic"], "")
+        self.assertNotIn(summary, self.login_report("/api/diagnostics")["report"])
+        self.assertNotIn(summary, str(self.account._jobs))
+
+    def test_login_message_uses_failing_stage(self):
+        for reason, stage, word in (
+                ("network", "rewards", "域名解析"), ("network", "confirm", "连接中断"),
+                ("verification", "confirm", "验证"), ("timeout", "signin", "超时"),
+                ("forbidden", "signin", "403"), ("unconfirmed", "confirm", "无法确认")):
+            with self.subTest(reason=reason, stage=stage):
+                result = self.login({"ok": False, "reason": reason, "diagnostic": {
+                    "stage": stage, "browser": "chromium",
+                    "trace": [{"stage": "rewards", "code": "EAI_AGAIN"},
+                              {"stage": "primary", "code": "ERR_CONNECTION_RESET"}]}})
+                self.assertIn(word, result["msg"])
+                self.assertEqual(result["confirmationPending"],
+                                 stage == "confirm" and reason in ("network", "timeout", "unconfirmed"))
+                self.assertNotIn("TUN", result["msg"])
+                self.assertIn("Chromium", self.account.last_login_diagnostic())
+
+    def test_login_diagnostic_accepts_only_known_fields(self):
+        private = "https://private.invalid/secret"
+        result = self.login({"ok": False, "error": private, "reason": "network", "diagnostic": {
+            "stage": "signin", "browser": "msedge", "profile": private, "trace": [
+                {"stage": private, "status": 507, "code": "ERR_FAILED"},
+                {"stage": "signin", "status": 900, "reason": private, "code": "ERR_NAME_NOT_RESOLVED"},
+                {"stage": "primary", "code": "ERR_" + private, "reason": [], "status": "403"},
+                {"stage": [], "reason": {}, "code": []}, None]}})
+        self.assertIn("登录页", result["msg"])
+        self.assertIn("域名", result["msg"])
+        summary = self.login_report()["loginDiagnostic"]
+        self.assertIn("Edge", summary)
+        self.assertIn("ERR_NAME_NOT_RESOLVED", summary)
+        for word in ("private", "507", "900", "403", "ERR_FAILED"):
+            self.assertNotIn(word, result["msg"] + summary)
+        malformed = self.login({"ok": False, "error": private, "reason": ["network"],
+                                "diagnostic": {"stage": {}, "browser": private, "trace": private}})
+        self.assertEqual(malformed["state"], "failed")
+        self.assertNotIn("private", str(self.account._jobs))
+        self.assertNotIn("ERR_NAME_NOT_RESOLVED", self.login_report()["loginDiagnostic"])
+        legacy = self.login({"ok": False, "error": "登录窗口已关闭"})
+        self.assertEqual(legacy["msg"], "登录窗口已关闭")
 
     def test_login_saves_session_independently_of_unverified_points(self):
         self.email = "Pending@example.invalid"

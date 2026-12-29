@@ -114,40 +114,63 @@ function httpError(status) {
     return status >= 500 ? 'network' : null;
 }
 
+// Only fixed categories cross the login worker boundary. Never return browser
+// messages, request URLs, headers or document content in a diagnostic.
+function recordLoginStep(trace, stage, reason, status, error) {
+    if (!trace) return;
+    const step = {stage};
+    if (reason) step.reason = reason;
+    if (Number.isInteger(status) && status >= 100 && status <= 599) step.status = status;
+    if (error) {
+        const message = String(error.code || '') + ' ' + (error.message || '');
+        const code = /\b(?:ERR_(?:CONNECTION_(?:CLOSED|REFUSED|RESET|TIMED_OUT)|NAME_(?:NOT_RESOLVED|RESOLUTION_FAILED)|PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|INTERNET_DISCONNECTED|NETWORK_CHANGED|ADDRESS_UNREACHABLE|EMPTY_RESPONSE|TIMED_OUT|FAILED|ABORTED|HTTP2_PROTOCOL_ERROR|QUIC_PROTOCOL_ERROR|SSL_PROTOCOL_ERROR|CERT_(?:DATE_INVALID|COMMON_NAME_INVALID|AUTHORITY_INVALID))|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET)\b/.exec(message);
+        if (code) step.code = code[0];
+        else if (reason === 'tls' && /handshake (?:unexpected )?eof/i.test(message)) step.code = 'TLS_HANDSHAKE_EOF';
+    }
+    const previous = trace.at(-1);
+    if (previous && previous.stage === stage && previous.status === step.status &&
+            previous.reason === reason && previous.code === step.code) return;
+    trace.push(step);
+    if (trace.length > 12) trace.shift();
+}
+
 // Return only known categories across the browser boundary, never response text.
-async function probeRewards(page, timeout = 8000, forBalance = false) {
-    return probeUserInfo(page, REWARDS_INFO, timeout, forBalance);
+async function probeRewards(page, timeout = 8000, forBalance = false, trace) {
+    return probeUserInfo(page, REWARDS_INFO, timeout, forBalance, trace);
 }
 
 // Keep the interactive page untouched. Use the same browser, proxy, TLS and
 // temporary sign-in profile, never a second HTTP client or exported cookies.
-async function probeBingLogin(context) {
+async function probeBingLogin(context, trace) {
     let tab;
     try {
         tab = await context.newPage();
         const response = await tab.goto('https://www.bing.com/', {waitUntil:'domcontentloaded', timeout:10000});
-        if (!response) return {error:'network'};
-        const error = httpError(response.status());
+        const status = response?.status();
+        const error = !response ? 'network' : httpError(status);
+        recordLoginStep(trace, 'bing', error, status);
         if (error) return {error};
         if (loginOutcome(tab.url()) === 'verification') return {error:'verification'};
         if (response.status() !== 200) return {error:'unconfirmed'};
-        return await probeUserInfo(tab, BING_INFO, 8000, false);
+        return await probeUserInfo(tab, BING_INFO, 8000, false, trace);
     } catch (error) {
+        recordLoginStep(trace, 'bing', networkError(error), undefined, error);
         return {error:networkError(error)};
     } finally {
         await closeWithTimeout(tab);
     }
 }
 
-async function probeUserInfo(page, endpoint, timeout, forBalance) {
+async function probeUserInfo(page, endpoint, timeout, forBalance, trace) {
     const current = new URL(page.url());
     const unknown = {error:'unconfirmed'};
     if (current.origin !== new URL(endpoint).origin || loginOutcome(current)) return unknown;
+    const stage = endpoint === BING_INFO ? 'flyout' : 'primary';
     let failed;
     // Chromium often exposes only TypeError to fetch, even for a TLS failure.
     const onFailure = request => {
         if (request.url() === endpoint && request.resourceType() === 'fetch') {
-            failed = networkError({message:request.failure()?.errorText});
+            failed = {message:request.failure()?.errorText};
         }
     };
     page.on?.('requestfailed', onFailure);
@@ -165,7 +188,13 @@ async function probeUserInfo(page, endpoint, timeout, forBalance) {
                     const final = new URL(response.url);
                     if (final.origin !== target.origin || final.pathname.replace(/\/$/, '') !== target.pathname) return null;
                 }
-                const data = await response.json();
+                let data;
+                try {
+                    data = await response.json();
+                } catch (error) {
+                    if (error.name === 'SyntaxError') return {status:response.status, unreadable:true};
+                    throw error;
+                }
                 const user = (flyout ? data?.flyoutResult : data?.dashboard)?.userStatus;
                 if (data?.isError || user?.isRewardsUser !== true) return null;
                 if (flyout && data.userInfo?.isRewardsUser !== true) return null;
@@ -176,12 +205,18 @@ async function probeUserInfo(page, endpoint, timeout, forBalance) {
                 return error.name === 'SyntaxError' ? null : {error:'network'};
             }
         }, {timeoutMs:timeout, url:endpoint, flyout:endpoint === BING_INFO});
-        if (!result || page.isClosed?.() || page.url() !== current.href) return unknown;
-        if (forBalance && result.status === 401) return {error:'unauthorized'};
-        if (result.status) return {error:httpError(result.status) || 'unconfirmed'};
-        if (result.error === 'network' && failed) return {error:failed};
+        if (page.isClosed?.() || page.url() !== current.href) return unknown;
+        if (!result || result.status || result.error) {
+            const reason = result?.status === 401 && forBalance ? 'unauthorized'
+                : result?.error === 'network' && failed ? networkError(failed)
+                : httpError(result?.status) || result?.error || 'unconfirmed';
+            recordLoginStep(trace, stage, reason, result?.status, failed);
+            if (trace && result?.unreadable && result.status === 200) return {error:reason, unreadable:true};
+            return {error:reason};
+        }
         return result;
     } catch (error) {
+        recordLoginStep(trace, stage, networkError(error), undefined, error);
         return {error:networkError(error)};
     } finally {
         page.off?.('requestfailed', onFailure);
@@ -193,24 +228,26 @@ async function confirmRewards(page, timeout) {
     return result.error ? null : result;
 }
 
-// Only the signed-in dashboard shows a membership tier and matching balances
-// in the header and available-points card. Keep all page text inside the tab.
+// The first-party home page can render the same dashboard without changing
+// paths. Require the same membership and matching counters on both paths.
 async function readDashboard(page) {
     const address = page.url();
     const {origin, pathname} = new URL(address);
-    if (origin !== 'https://rewards.bing.com' || !/^\/dashboard\/?$/i.test(pathname)) return null;
+    if (origin !== 'https://rewards.bing.com' || !/^\/(?:dashboard\/?)?$/i.test(pathname)) return null;
     try {
         const snapshot = () => page.evaluate(() => {
-            if (location.origin !== 'https://rewards.bing.com' || !/^\/dashboard\/?$/i.test(location.pathname)) return null;
+            if (location.origin !== 'https://rewards.bing.com' || !/^\/(?:dashboard\/?)?$/i.test(location.pathname)) return null;
             const text = document.body?.innerText?.normalize('NFKC');
             if (!text || /(?:^|\n)\s*(?:登录|登錄|立即登录|sign in|join now|verify your identity|验证你的身份|安全验证)\s*(?:$|\n)/im.test(text)) return null;
             const blocked = 'input[type=password],input[name=loginfmt],input[autocomplete=one-time-code],iframe[src*="captcha" i]';
             if ([...document.querySelectorAll(blocked)].some(node => node.getClientRects().length)) return null;
             // Inline links can share a line with the tier or amount in innerText.
-            const lines = text.split(/[\n\t]+/).map(line => line.trim()
+            const labels = '可用积分|可用點數|可用積分|available points|points available|利用可能なポイント';
+            const inline = new RegExp('^(' + labels + ')(?:\\s*:\\s*|\\s+)(?=\\d)', 'i');
+            const lines = text.split(/[\n\t]+/).flatMap(line => line.trim().replace(inline, '$1\n').split('\n')).map(line => line.trim()
                 .replace(/\s*(?:详细信息|詳細資訊|View details|Details)$/i, '')
                 .replace(/^([\d,]+)\s*(?:兑换|兌換|Redeem)$/i, '$1')).filter(Boolean);
-            const label = /^(?:可用积分|可用點數|可用積分|available points|points available|利用可能なポイント)\s*[:：]?\s*$/i;
+            const label = new RegExp('^(?:' + labels + ')\\s*:?\\s*$', 'i');
             const index = lines.findIndex(line => label.test(line));
             if (index < 1 || lines.slice(index+1).some(line => label.test(line))) return null;
             const number = line => /^(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)$/.test(line)
@@ -457,4 +494,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = {readDashboard, readRewardsBalance, readSessions, confirmRewards, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead};
+module.exports = {readDashboard, readRewardsBalance, readSessions, confirmRewards, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead, recordLoginStep};

@@ -1871,7 +1871,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "\n\n".join(documents).encode("utf-8"), "text/plain; charset=utf-8")
             return
         if self.path == "/api/diagnostics":
-            report = diagnostics.make_report(ROOT, DATA_DIR, portable_version(), _app_version())
+            report = diagnostics.make_report(ROOT, DATA_DIR, portable_version(), _app_version(),
+                                             login_diagnostic=acct.last_login_diagnostic())
             self._send(200, json.dumps({"report": report, "fields": diagnostics.REPORT_FIELDS}, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
@@ -1901,6 +1902,7 @@ class Handler(BaseHTTPRequestHandler):
                 "browser": run_history.configured_browser_channel(DATA_DIR) if WINDOWS else "",
                 "platform": "Windows" if WINDOWS else "Docker" if CONTAINER else "Linux",
                 "runMissing": bool(run_id and not run),
+                "loginDiagnostic": "" if run_id else acct.last_login_diagnostic(),
             }
             if run:
                 result["run"] = {key: run[key] for key in
@@ -1912,7 +1914,8 @@ class Handler(BaseHTTPRequestHandler):
                 if script := run["script"]:
                     result["run"]["script"] = {key: script.get(key) for key in ("browser", "trigger", "automatic")}
             if query.get("report") == ["1"] and not result["runMissing"]:
-                result["report"] = diagnostics.make_report(ROOT, DATA_DIR, version, engine, run=run)
+                result["report"] = diagnostics.make_report(ROOT, DATA_DIR, version, engine, run=run,
+                                                           login_diagnostic=result["loginDiagnostic"])
             self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return

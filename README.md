@@ -1,16 +1,20 @@
 # Rewards 面板
 
-Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定时提醒，或选择全自动和油猴脚本模式。Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
+Rewards 面板帮你管理每天的 Microsoft Rewards 积分任务。你可以设置提醒，自己打开网页完成活动，也可以在 Windows 上用油猴助手半自动完成，或让任务引擎按计划全自动运行。面板可以查看积分记录、跟踪任务进度和管理多个账号。
 
-## 下载 v1.0.7
+Windows 版使用桌面窗口，Linux 和 Docker 版通过本地浏览器访问。 [任务引擎 Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script)
 
-[查看 1.0.7 更新说明](docs/releases/v1.0.7.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.7)
+## 下载 v1.0.8
+
+**本次更新修复了网页登录成功后，面板仍可能提示登录失败的问题。** 如果看到「登录成功，余额待确认」，登录已保存，无需反复登录。若面板仍未确认，可点「反馈登录问题 → 预览反馈」查看诊断摘要。
+
+[查看 1.0.8 更新说明](docs/releases/v1.0.8.md) · [界面预览](#界面预览) · [GitHub 正式版](https://github.com/Shmi11y/Rewards-Panel/releases/tag/v1.0.8)
 
 | 平台 | 下载 | 使用说明 |
 |---|---|---|
-| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.7/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
-| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.7/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
-| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.7/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
+| Windows x64 | [轻量便携包 ZIP](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.8/RewardsPanel-windows-x64-lite.zip) | [Windows 启动](#windows-启动) |
+| Linux x64 | [Linux 安装包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.8/RewardsPanel-linux-x64.tar.gz) | [Linux 安装](#linux) |
+| Docker amd64 | [Docker 镜像包](https://github.com/Shmi11y/Rewards-Panel/releases/download/v1.0.8/RewardsPanel-docker-amd64.tar.gz) | [Docker 部署](#docker) |
 
 ### 主题对比
 
@@ -27,13 +31,15 @@ Microsoft Rewards 的开源面板，可查看积分和账号状态、设置定�
 
 将 ZIP 完整解压到可写入的目录，双击 `RewardsPanel` 文件夹里的 **`Rewards.exe`**，首次启动请保持联网。 [首次启动和失败处理](#首次启动和失败处理)
 
-从旧版升级前，请结束正在运行的任务并备份整个 data 目录。下载备用 Chromium 时可单独指定 HTTP 代理。使用油猴脚本的用户请在「参与模式 → 连接与安装工具」重新安装助手 **1.2.5**，以使用修复后的暂停、继续和迷你悬浮功能。 [从旧版覆盖升级](#从旧版覆盖升级)
+从旧版升级前，请结束正在运行的任务并备份整个 `data` 目录。下载备用 Chromium 时可单独指定 HTTP 代理。油猴助手已是 **1.2.5** 的用户无需重装，较早版本可在「参与模式 → 连接与安装工具」更新。 [从旧版覆盖升级](#从旧版覆盖升级)
 
 如果提示 TLS 握手中断，可在「关于 → 网络直连」测试 Rewards、必应、微软登录和移动授权站点的 HTTPS 连接。检测不带账号和账号代理。全自动任务直连默认关闭，开启后从下次任务起对所有账号生效，会跳过账号代理和常规系统代理，可能暴露真实出口 IP。它不修改系统设置，无法控制 TUN 或网关转发。
 
 Windows 1.0 在同一位置另有「登录和余额同步直连」，默认关闭。开启后，仅对面板新打开的登录窗口和余额查询跳过常规系统代理，可能暴露真实出口 IP。证书校验保持开启，全自动任务和备用 Chromium 下载设置保持原样。该选项无法控制 TUN 或网关转发。
 
-登录时请等待面板确认成功。若当前账号登录成功但没有返回余额，面板会尝试同步一次。同步失败时仍显示上次记录和来源，可点击「复制错误摘要」。遇到网络类错误，点「检查网络与代理」可打开相关设置。
+登录后请等面板确认再关闭窗口。确认接口暂时不可用时，面板会检查 Rewards 首页或积分总览上稳定显示的会员信息和积分卡，必要时短暂打开总览核对。遇到微软验证，请先在原窗口完成。
+
+「登录成功，余额待确认」表示登录已保存，无需重复登录。面板会在条件允许时尝试同步当前账号的余额。同步失败时仍显示上次记录和来源，可点击「复制错误摘要」。遇到网络类错误，点「检查网络与代理」可打开相关设置。如果提示「面板未确认登录」，则本次登录没有保存，请检查网页是否加载完成或仍在等待验证。
 
 ## 三种参与模式
 
@@ -116,11 +122,11 @@ Linux 和 Docker 版提供总览、账号管理、余额同步、手动任务、
 
 Docker 版在容器内运行面板和 Chromium。账号、会话、设置、定时计划和日志保存在 Compose 的 `rewards-data` 命名卷中。
 
-1. 从 [v1.0.7 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v1.0.7.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
+1. 从 [v1.0.8 源码包](https://github.com/Shmi11y/Rewards-Panel/archive/refs/tags/v1.0.8.tar.gz) 解出 `compose.yaml`。将上方下载的 Docker 镜像包放在同一目录，然后执行以下命令。
 
    ```sh
    docker load -i RewardsPanel-docker-amd64.tar.gz
-   docker tag rewards-panel:1.0.7 rewards-panel:local
+   docker tag rewards-panel:1.0.8 rewards-panel:local
    docker compose up -d --no-build
    ```
 
@@ -340,7 +346,9 @@ Windows 1.0 可在「配置 → 通用设置」开启「自动检查更新」。
 
 在「诊断反馈」中可以重新自检、查看目录、清理缓存或预览脱敏诊断报告。
 
-在「诊断反馈」可单独预览并保存脱敏诊断报告。报告包含程序和引擎版本、已知启动事件、最近一次失败或中断的摘要，以及本机最近一次余额同步异常。余额诊断仅在本机保留最近 10 次异常的时间、阶段、状态和错误分类。
+登录遇到问题时，可直接点「反馈登录问题」。没有指定运行编号的登录反馈会在预览时附上最近一次登录异常，包含发生时间、失败阶段，以及能获取到的实际浏览器、HTTP 状态和网络错误码，不含账号、完整网址或网页内容。摘要只留在本次面板进程的内存里，登录成功或退出面板后清除。发送前可查看、修改或删除。
+
+在「诊断反馈」可单独预览并保存脱敏诊断报告。报告包含程序和引擎版本、已知启动事件、最近一次失败或中断的摘要，以及可用的登录和余额同步异常信息。余额诊断仅在本机保留最近 10 次异常的时间、阶段、状态和错误分类。
 
 ![诊断报告预览展示脱敏后的版本、启动事件和失败摘要](docs/diagnostics.png)
 

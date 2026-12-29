@@ -724,6 +724,106 @@ def login_in_progress() -> bool:
         return any(job["state"] == "running" for job in _jobs.values())
 
 
+_LOGIN_STAGES = {"launch": "启动登录浏览器", "rewards": "打开 Rewards 首页", "signin": "打开微软登录页",
+                 "confirm": "确认登录状态", "save": "保存登录结果"}
+_LOGIN_BROWSERS = {"msedge": "Edge", "chrome": "Chrome", "chromium": "Chromium"}
+_LOGIN_STEPS = {**balance.STAGES, "rewards": "Rewards 首页", "signin": "微软登录页", "bing": "必应首页"}
+_LOGIN_CODES = balance.NETWORK_CODES | {
+    "ERR_FAILED", "ERR_ABORTED", "ERR_NETWORK_CHANGED", "ERR_ADDRESS_UNREACHABLE", "ERR_EMPTY_RESPONSE",
+    "ERR_HTTP2_PROTOCOL_ERROR", "ERR_QUIC_PROTOCOL_ERROR", "ERR_NAME_RESOLUTION_FAILED",
+    "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED",
+}
+_LOGIN_REASONS = {
+    "network": "网络请求失败", "timeout": "连接超时", "unconfirmed": "状态未确认", "verification": "需要验证",
+    "proxy_auth": "代理要求身份验证", "proxy_connection": "代理连接失败", "certificate": "证书验证失败",
+    "tls": "TLS 握手中断", "rate_limited": "请求频率受限", "forbidden": "访问被拒绝",
+}
+_LOGIN_ERRORS = {
+    "无法启动登录浏览器，请检查所选浏览器，或在「参与模式」下载备用 Chromium",
+    "登录窗口已关闭", "登录等待超时，请重试", "无法保存登录会话，请检查数据目录权限或数据库占用。",
+    "登录窗口意外关闭或页面加载失败，请重试。",
+}
+
+
+def _login_network_hint(code: str | None, status: int | None) -> str:
+    if code in {"ERR_NAME_NOT_RESOLVED", "ERR_NAME_RESOLUTION_FAILED", "ENOTFOUND", "EAI_AGAIN"}:
+        return "域名解析失败，请检查网络和 DNS 设置"
+    if code in {"ERR_CONNECTION_RESET", "ECONNRESET", "ERR_CONNECTION_CLOSED", "ERR_NETWORK_CHANGED"}:
+        return "网络连接中断，请检查网络后重试"
+    if code in {"ERR_CONNECTION_REFUSED", "ECONNREFUSED"}:
+        return "连接被拒绝，请检查网络或代理设置"
+    if code in {"ERR_INTERNET_DISCONNECTED", "ERR_ADDRESS_UNREACHABLE"}:
+        return "网络不可达，请检查网络连接"
+    if status and status >= 500:
+        return f"服务返回 HTTP {status}，请稍后重试"
+    return ""
+
+
+def _login_failure(payload: dict) -> tuple[str, str]:
+    """Render the local message and shareable summary from known values only."""
+    data = payload.get("diagnostic")
+    if not isinstance(data, dict):
+        data = {}
+    stage = data.get("stage")
+    browser = data.get("browser")
+    label = _LOGIN_STAGES.get(stage) if isinstance(stage, str) else None
+    channel = _LOGIN_BROWSERS.get(browser) if isinstance(browser, str) else None
+    reason = payload.get("reason")
+    if not isinstance(reason, str) or reason not in _LOGIN_REASONS:
+        reason = None
+    error = payload.get("error")
+    if not isinstance(error, str) or error not in _LOGIN_ERRORS:
+        error = "登录未完成，请重试"
+
+    steps = []
+    hint = ""
+    trace = data.get("trace")
+    for step in trace if isinstance(trace, list) else ():
+        if not isinstance(step, dict):
+            continue
+        name, status, code, cause = (step.get(key) for key in ("stage", "status", "code", "reason"))
+        if not isinstance(name, str) or name not in _LOGIN_STEPS:
+            continue
+        if type(status) is not int or not 100 <= status <= 599:
+            status = None
+        if not isinstance(code, str) or code not in _LOGIN_CODES:
+            code = None
+        if not isinstance(cause, str) or cause not in _LOGIN_REASONS:
+            cause = None
+        if not (status or code or cause):
+            continue
+        detail = [_LOGIN_STEPS[name], f"HTTP {status}" if status else "", code]
+        if cause and (cause != reason or not (status or code)):
+            detail.append(_LOGIN_REASONS[cause])
+        text = " ".join(filter(None, detail))
+        if text not in steps:
+            steps.append(text)
+        # An earlier navigation failure may have recovered before confirmation.
+        if name == stage or (stage == "confirm" and name in ("primary", "bing", "flyout", "dashboard")):
+            if cause in (None, "network") and (code or cause or (status and status >= 500)):
+                hint = _login_network_hint(code, status)
+
+    if reason == "network":
+        message = hint or "请求失败，请稍后重试或查看诊断报告"
+    elif reason == "timeout":
+        message = "连接超时，请检查网络后重试"
+    elif reason == "forbidden":
+        message = "访问被拒绝（403），请检查网页是否能正常打开"
+    elif reason == "unconfirmed":
+        message = "暂时无法确认 Rewards 登录状态，请检查网页是否加载完成及是否需要验证"
+    else:
+        message = balance.MESSAGES.get(reason, error)
+    if label and reason and reason != "unconfirmed":
+        message = f"{label}时，{message}"
+    parts = [label, f"浏览器 {channel}" if channel else "", _LOGIN_REASONS.get(reason, error), *steps[-6:]]
+    return message, " · ".join(filter(None, parts))
+
+
+def last_login_diagnostic() -> str:
+    with _lock:
+        return next((job["_diagnostic"] for job in _jobs.values() if "_diagnostic" in job), "")
+
+
 def start_login(email: str, *, existing_only: bool = False) -> dict:
     email = email.strip()
     if not email or "@" not in email:
@@ -755,6 +855,15 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
             _jobs.pop(job_id, None)
             return {"ok": False, "msg": "无法保存账号，请检查数据目录权限"}
 
+    def finish(state: str, msg: str, *, diagnostic: str = "", **details) -> None:
+        if state == "failed":
+            # Native worker failures have only a fixed local message, never exception text.
+            details["_diagnostic"] = f"最近一次登录异常 · {datetime.now():%Y-%m-%d %H:%M:%S} · {diagnostic or msg}"
+        with _lock:
+            for job in _jobs.values():
+                job.pop("_diagnostic", None)
+            _jobs[job_id].update(state=state, msg=msg, **details)
+
     def worker() -> None:
         try:
             env = balance.browser_env(DATA_DIR, BROWSER_ROOT, {
@@ -767,12 +876,12 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
             with TemporaryDirectory(prefix="login-profile.", dir=DATA_DIR, ignore_cleanup_errors=True) as profile:
                 capture_login(env, profile)
         except subprocess.TimeoutExpired:
-            _jobs[job_id].update(state="failed", msg="登录等待超时，请关闭残留登录窗口后重试")
+            finish("failed", "登录等待超时，请关闭残留登录窗口后重试")
         except OSError:
-            _jobs[job_id].update(state="failed", msg="无法准备登录窗口")
+            finish("failed", "无法准备登录窗口")
         finally:
             if _jobs[job_id]["state"] == "running":
-                _jobs[job_id].update(state="failed", msg="登录窗口意外结束，请重新登录")
+                finish("failed", "登录窗口意外结束，请重新登录")
 
     def capture_login(env: dict, profile: str) -> None:
         # Browser children may inherit a pipe. A bounded wait on the login process
@@ -803,7 +912,7 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
                 try:
                     mark_login(email)
                 except OSError:
-                    _jobs[job_id].update(state="failed", msg="已保存会话，但无法更新账号登录状态")
+                    finish("failed", "已保存会话，但无法更新账号登录状态")
                     continue
                 saved_cookies = payload.get("cookies", 0)
                 defer_sync = payload.get("balanceReason") in (
@@ -816,18 +925,16 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
                     except (OSError, sqlite3.Error):
                         pass  # A cache write failure does not invalidate a confirmed login.
             elif payload.get("ok") is False:
-                reason = payload.get("reason")
-                msg = balance.MESSAGES.get(reason) if isinstance(reason, str) else None
-                if reason == "timeout":
-                    msg = "登录连接超时，请检查网络或 TUN 分流后重试"
-                elif reason == "unconfirmed":
-                    msg = "暂时无法确认 Rewards 登录状态，请检查网页是否加载完成及是否需要验证"
-                _jobs[job_id].update(state="failed", msg=msg or payload.get("error") or "登录失败")
+                msg, summary = _login_failure(payload)
+                diagnostic = payload.get("diagnostic")
+                unconfirmed = (isinstance(diagnostic, dict) and diagnostic.get("stage") == "confirm"
+                               and payload.get("reason") in ("network", "timeout", "unconfirmed"))
+                finish("failed", msg, diagnostic=summary, confirmationPending=unconfirmed)
         if saved_cookies is not None:
-            _jobs[job_id].update(state="saved", cookies=saved_cookies, balanceSaved=cached,
-                                 deferSync=defer_sync, msg="登录成功" if cached else "登录成功，余额待确认")
+            finish("saved", "登录成功" if cached else "登录成功，余额待确认", cookies=saved_cookies,
+                   balanceSaved=cached, deferSync=defer_sync)
         elif _jobs[job_id]["state"] == "running":
-            _jobs[job_id].update(state="failed", msg="窗口已关闭或超时")
+            finish("failed", "窗口已关闭或超时")
 
     try:
         threading.Thread(target=worker, daemon=True).start()
@@ -838,7 +945,8 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
 
 
 def job_status(job_id: str) -> dict:
-    job = _jobs.get(job_id)
-    if not job:
-        return {"state": "unknown"}
-    return {k: (round(time.time() - v) if k == "since" else v) for k, v in job.items()}
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job:
+            return {"state": "unknown"}
+        return {k: (round(time.time() - v) if k == "since" else v) for k, v in job.items() if k != "_diagnostic"}

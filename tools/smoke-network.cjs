@@ -111,6 +111,14 @@ async function dashboardChecks() {
         for (url of ['https://rewards.bing.com/verify','https://other.invalid/dashboard','http://rewards.bing.com/dashboard']){
             await check(sample,null);
         }
+        url = 'https://rewards.bing.com/?form=home';
+        global.location = new URL(url);
+        await check(sample, {points:2107}, [flight(2107)]);
+        await check(sample.replace('可用积分\n2,107','可用积分：2,107'), {points:null});
+        await check('立即登录\n' + sample, null, [flight(2107)]);
+        await check(sample.replace('金牌会员', '游客'), null, [flight(2107)]);
+        await check(sample.replace('2,107','2,100'), null, [flight(2107)]);
+        await check(sample + '\n验证你的身份', null, [flight(2107)]);
     } finally {
         global.fetch=oldFetch;
         if (doc===undefined) delete global.document; else global.document=doc;
@@ -372,9 +380,122 @@ async function balanceChecks() {
     }
 }
 
+async function interactiveLoginChecks() {
+    const {openLoginPage, waitForLogin} = require('./login.js');
+    const home = 'https://rewards.bing.com/';
+    const originalNow = Date.now, originalTimer = global.setTimeout;
+    let now = 0;
+    try {
+        Date.now = () => now;
+        global.setTimeout = (fn, ms) => { now += ms; queueMicrotask(fn); };
+        const opening = async (first, second) => {
+            const diagnostic = {trace:[]};
+            const steps = [first, second];
+            const error = await openLoginPage({
+                url:()=> 'about:blank', isClosed:()=>false, goto: async () => {
+                    const step = steps.shift();
+                    if (typeof step === 'string') throw Error(step + ' https://private.invalid/?redact');
+                    return {status:()=>step};
+                }
+            }, diagnostic);
+            assert(!JSON.stringify(diagnostic).includes('private'));
+            return {error, ...diagnostic};
+        };
+        assert.deepEqual(await opening(503), {error:'network', stage:'rewards',
+            trace:[{stage:'rewards',status:503,reason:'network'}]});
+        const failure = await opening('ERR_NAME_NOT_RESOLVED','ERR_PROXY_CONNECTION_FAILED');
+        assert.equal(failure.error,'proxy_connection');
+        assert.equal(failure.stage,'signin');
+        assert.deepEqual(failure.trace.map(x=>x.code),['ERR_NAME_NOT_RESOLVED','ERR_PROXY_CONNECTION_FAILED']);
+        assert.equal((await opening('ERR_NAME_NOT_RESOLVED',429)).error,'rate_limited');
+
+        const run = async ({address=home, card=()=>null, api=()=>({error:'network'}),
+                            altCard, blocked=false, hint=true, deadline=60000, fromSignIn=false, tabStatus=200}={}) => {
+            now = 0;
+            const trace = [], tabs = [];
+            let calls = 0, closed = 0, onFailure;
+            const page = {
+                url:()=>address, isClosed:()=>false, locator:()=>({count:async()=>Number(blocked)}),
+                on:(_,cb)=>{onFailure=cb;}, off:()=>{onFailure=null;},
+                evaluate:async (_,arg) => {
+                    if (!arg) return card(now);
+                    calls++;
+                    return api({showPrompt:()=>{blocked=true;}, setUrl:url=>{address=url;}, fail:code=>onFailure({
+                        resourceType:()=> 'fetch', url:()=>arg.url,
+                        failure:()=>({errorText:code + ' private@example.invalid'})
+                    })});
+                }
+            };
+            const ctx = {
+                cookies:async()=>hint ? [{name:'RPSSecAuth'}] : [],
+                newPage:async()=>{
+                    let target;
+                    return {goto:async url=>{tabs.push(url);target=url;return {status:()=>tabStatus};},
+                        url:()=>target, isClosed:()=>false, close:async()=>closed++, locator:page.locator,
+                        evaluate:async (_,arg)=>arg ? {error:'network'} : altCard};
+                }
+            };
+            const result = await waitForLogin(page,ctx,deadline,trace,fromSignIn);
+            assert.equal(closed,tabs.length);
+            assert(!onFailure);
+            return {result,trace,tabs,calls};
+        };
+        const stable = {value:2107,verified:true};
+        const pending = await run({card:()=>({value:0,verified:false})});
+        assert.deepEqual(pending.result,{dashboardLogin:true,points:null});
+        assert.equal(pending.calls,0);
+        const late = await run({address:home+'dashboard',card:ms=>ms>=24000?stable:null});
+        assert.deepEqual(late.result,{dashboardLogin:true,points:2107});
+        assert(late.calls < 5);
+        const elsewhere = await run({address:home+'earn',altCard:stable});
+        assert.deepEqual(elsewhere.result,{dashboardLogin:true,points:2107});
+        assert.deepEqual(elsewhere.tabs,[home+'dashboard']);
+        const landing = await run({address:'https://account.microsoft.com/',fromSignIn:true,altCard:stable});
+        assert.deepEqual(landing.result,{dashboardLogin:true,points:2107});
+        const offline = await run({address:'https://account.microsoft.com/',fromSignIn:true,tabStatus:503});
+        assert.equal(offline.tabs.length,2);
+        assert.equal(offline.result.error,'network');
+        assert(now < 20000);
+        const prompt = await run({api:({showPrompt})=>{showPrompt();return {points:99};}});
+        assert.equal(prompt.result.error,'unconfirmed');
+        assert.equal(prompt.calls,1);
+        const broken = await run({api:({fail})=>{fail('ERR_CONNECTION_RESET');return {error:'network'};}});
+        assert.equal(broken.result.error,'network');
+        assert.equal(broken.calls,5);
+        assert(broken.trace.some(t=>t.stage==='primary' && t.code==='ERR_CONNECTION_RESET'));
+        assert(!JSON.stringify(broken.trace).includes('private'));
+        const expired = await run({api:()=>({status:401})});
+        assert.equal(expired.result.error,'unconfirmed');
+        assert.equal(expired.tabs.length,0);
+        const html = await run({address:home+'earn',api:()=>({status:200,unreadable:true}),altCard:stable});
+        assert.equal(html.result.points,2107);
+        const negative = await run({address:home+'earn',api:()=>null,altCard:stable});
+        assert.equal(negative.result.error,'unconfirmed');
+        assert.equal(negative.tabs.length,0);
+        for (const [status,error] of [[403,'forbidden'],[429,'rate_limited'],[407,'proxy_auth']]) {
+            const stop = await run({api:()=>({status})});
+            assert.deepEqual(stop.result,{error});
+            assert.equal(stop.calls,1);
+            assert.equal(stop.tabs.length,0);
+        }
+        const moved = await run({api:({setUrl})=>{setUrl(home+'verify');return {points:10};}});
+        assert.equal(moved.result.error,'verification');
+        for (const options of [{blocked:true,card:()=>stable},{hint:false,card:()=>stable},{address:'https://other.invalid/'},
+                               {address:'https://account.microsoft.com/',altCard:stable}]) {
+            const invalid = await run(options);
+            assert.equal(invalid.result.error,'unconfirmed');
+            assert.equal(invalid.calls,0);
+        }
+    } finally {
+        Date.now = originalNow;
+        global.setTimeout = originalTimer;
+    }
+}
+
 async function test() {
     await mobileRecovery();
     await dashboardChecks();
+    await interactiveLoginChecks();
     await balanceChecks();
     console.log('Mobile connection recovery and balance fallback passed');
     const proxy = {url: 'http://localhost', port: 8888, username: 'fixture', password: 'fixture', proxyHttp: true};
