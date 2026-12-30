@@ -30,6 +30,7 @@ with ZipFile(sys.argv[1]) as archive:
     required = ("README.md", "THIRD-PARTY-NOTICES.md", "browser-assistant/LICENSE.txt",
                 "docs/octicons-MIT-LICENSE.txt", "docs/upstream-MIT-LICENSE.txt", *sorted(docs), "Rewards.exe", "Restore-Previous.exe", "VERSION", "desktop.py", "portable_launcher.py",
                 "panel/server.py", "panel/browser_download.py", "panel/index.html", "assets/icon.ico",
+                "panel/feedback_hub.py", "panel/feedback_store.py",
                 "assets/icon.png", "assets/icon.svg", "docs/general.png", "docs/home-minimal.png",
                 "assets/ui/panel.css", "assets/ui/tide.css", "assets/ui/appearance.js",
                 "assets/ui/liquid-glass-kit.js",

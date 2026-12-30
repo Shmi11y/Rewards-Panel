@@ -26,6 +26,7 @@ import portable_launcher
 import update_install
 import updates
 import win32event
+from panel import feedback_store
 
 
 def tearDownModule():
@@ -72,6 +73,9 @@ class TaskIpTests(unittest.TestCase):
 
 
 class HubFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(server.feedback_hub, "getproxies", return_value={}))
+
     def test_log_redaction_preserves_diagnostic_fields(self):
         sample = (
             "任务引擎版本：4.3.2.4\n任务引擎 4.3.2.4\n"
@@ -103,7 +107,7 @@ class HubFeedbackTests(unittest.TestCase):
             "登录失败\nCookie: abc=secret\nBearer abc\nsession_id=secret\n"
             "test@example.org https://private.example/abc 192.0.2.1 sk-example ghp_example\n"
             "C:\\Users\\example\\logs")}
-        with patch.object(server.http.client, "HTTPSConnection") as connect:
+        with patch("http.client.HTTPSConnection") as connect:
             preview = server.hub_feedback(body, preview=True)
             self.assertTrue(preview["ok"])
             for word in ("secret", "abc", "example", "192.0.2.1", "Users"):
@@ -133,12 +137,15 @@ class HubFeedbackTests(unittest.TestCase):
             self.assertEqual(server.feedback_log(run), "")
 
     def test_unicode_attachment_fits_hub_byte_limit(self):
-        with patch.object(server.http.client, "HTTPSConnection") as connect:
+        with patch("http.client.HTTPSConnection") as connect:
             reply = connect.return_value.getresponse.return_value
             reply.status = 201
             reply.read.return_value = b'{"appId":"rewards","ticketCode":"FP-TEST-1234"}'
             body = {"type": "界面问题", "description": "字" * 4000, "consent": True, "runLog": "📌" * 16000}
-            self.assertTrue(server.hub_feedback(body)["ok"])
+            result = server.hub_feedback(body)
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["stored"])
+            self.assertTrue(result["msg"])
             raw = connect.return_value.request.call_args.args[2]
             self.assertLess(len(raw), 200 * 1024)
             parts = json.loads(raw)["diagnostics"]["runLog"]
@@ -147,12 +154,17 @@ class HubFeedbackTests(unittest.TestCase):
 
     def test_submission_and_errors(self):
         body = {"type": "功能建议", "description": "增加筛选", "consent": True, "token": "unrelated"}
-        with patch.object(server.http.client, "HTTPSConnection") as connect:
+        with patch("http.client.HTTPSConnection") as connect:
             conn = connect.return_value
             reply = conn.getresponse.return_value
             reply.status = 201
             reply.read.return_value = b'{"appId":"rewards","ticketCode":"FP-TEST-1234","token":"private"}'
-            self.assertEqual(server.hub_feedback(body), {"ok": True, "ticketCode": "FP-TEST-1234"})
+            receipt = server.hub_feedback(body)
+            self.assertTrue(receipt["ok"])
+            self.assertEqual(receipt["ticketCode"], "FP-TEST-1234")
+            self.assertFalse(receipt["stored"])
+            self.assertTrue(receipt["msg"])
+            self.assertNotIn("private", json.dumps(receipt))
             connect.assert_called_once_with("shmi1y-feedback.shmi1y.workers.dev", timeout=10)
             method, path, raw, headers = conn.request.call_args.args
             self.assertEqual((method, path), ("POST", "/api/feedback"))
@@ -174,6 +186,450 @@ class HubFeedbackTests(unittest.TestCase):
                 self.assertFalse(server.hub_feedback(body)["ok"])
             conn.request.side_effect = TimeoutError()
             self.assertFalse(server.hub_feedback(body)["ok"])
+
+
+class HubTicketTests(unittest.TestCase):
+    """Exercise the local proxy with synthetic Echo responses and a private data directory."""
+
+    code = "FP-ABCD-1234"
+    token = "ab12" * 12
+    created = 1798449514675
+    form = {"type": "登录问题", "description": "登录窗口提前关闭", "consent": True}
+
+    def setUp(self):
+        self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.proxies = self.enterContext(patch.object(server.feedback_hub, "getproxies", return_value={}))
+        self.enterContext(patch.object(server, "DATA_DIR", self.data))
+        self.connect = self.enterContext(patch("http.client.HTTPSConnection"))
+        self.conn = self.connect.return_value
+        self.receipt = {"appId": "rewards", "ticketCode": self.code, "token": self.token,
+                        "createdAt": self.created, "status": "open"}
+
+    @staticmethod
+    def response(status, payload):
+        reply = Mock(status=status)
+        reply.read.return_value = json.dumps(payload).encode()
+        return reply
+
+    def local(self, path, body=None):
+        request = Mock(path=path)
+        if body is None:
+            server.Handler._route_get(request)
+        else:
+            raw = json.dumps(body).encode()
+            request.headers.get.return_value = str(len(raw))
+            request.headers.get_content_type.return_value = "application/json"
+            request.rfile = io.BytesIO(raw)
+            server.Handler._route_post(request)
+        status, raw, _ = request._send.call_args.args
+        self.assertEqual(status, 200)
+        self.assertNotIn(self.token.encode(), raw)
+        return json.loads(raw)
+
+    def create(self):
+        self.conn.getresponse.side_effect = [self.response(201, self.receipt)]
+        receipt = self.local("/api/feedback/submit", self.form)
+        self.assertTrue(receipt["ok"] and receipt["stored"], receipt)
+        self.assertEqual(receipt["ticketCode"], self.code)
+        self.assertEqual(self.conn.request.call_count, 1)
+        self.conn.request.reset_mock()
+
+    def detail(self, status="in_progress", **fields):
+        ticket = {"code": self.code, "appId": "rewards", "appName": "Rewards", "kind": "bug",
+                  "source": "windows", "summary": "Rewards · 登录问题", "description": self.form["description"],
+                  "createdAt": self.created, "updatedAt": self.created + 300, "status": status, "token": self.token}
+        messages = [{"author": author, "id": i, "body": text, "created_at": self.created + i}
+                    for i, author, text in [(11, "admin", "请更新后再试"), (14, "user", "还有问题"),
+                                            (21, "admin", "已调整，请复测")]]
+        return {"ticket": ticket, "messages": messages, "lastSeen": 0, "unreadCount": 2,
+                "token": self.token, **fields}
+
+    def check_remote(self, method, suffix="", payload=None):
+        args, kwargs = self.conn.request.call_args
+        self.assertEqual(self.connect.call_args.args[0], "shmi1y-feedback.shmi1y.workers.dev")
+        self.assertEqual(args[:2], (method, "/api/ticket/" + self.code + suffix))
+        headers = kwargs.get("headers") if len(args) < 4 else args[3]
+        body = kwargs.get("body") if len(args) < 3 else args[2]
+        self.assertEqual(headers["X-Ticket-Token"], self.token)
+        self.assertEqual(json.loads(body) if body else None, payload)
+
+    def action(self, action, **payload):
+        return self.local("/api/feedback/" + action, {"code": self.code, **payload})
+
+    def test_unexpected_proxy_exceptions_remain_private(self):
+        for verb, path in (("GET", "/api/feedback/tickets"), ("POST", "/api/feedback/ticket")):
+            request = object.__new__(server.Handler)
+            request.path = path
+            request._authorized = Mock(return_value=True)
+            request._strip_token_param = Mock()
+            request._send = Mock()
+            setattr(request, "_route_" + verb.lower(), Mock(side_effect=RuntimeError(self.token)))
+            getattr(request, "do_" + verb)()
+            status, raw, _ = request._send.call_args.args
+            self.assertEqual(status, 500)
+            self.assertFalse(json.loads(raw)["ok"])
+            self.assertNotIn(self.token.encode(), raw)
+
+    def test_receipt_storage_requires_protection(self):
+        # Protect custom data directories inside the installation as well.
+        for folder in ("data", "custom", "app/custom"):
+            member = f"RewardsPanel/{folder}/.feedback-123/receipts.sqlite3"
+            self.assertIsNone(updates._program_path(self.data, member))
+        if os.name == "nt":
+            self.conn.getresponse.side_effect = [self.response(201, self.receipt)]
+            # The account helper normally returns its input if DPAPI fails.
+            with patch.object(feedback_store.accounts, "protect", side_effect=lambda value: value):
+                result = self.local("/api/feedback/submit", self.form)
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["stored"])
+            self.assertEqual(self.local("/api/feedback/tickets")["tickets"], [])
+            for path in self.data.rglob("*"):
+                if path.is_file():
+                    self.assertNotIn(self.token.encode(), path.read_bytes())
+        else:
+            self.create()
+            database, = self.data.glob(".feedback-*/receipts.sqlite3")
+            self.assertEqual(database.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(database.parent.stat().st_mode & 0o777, 0o700)
+            database.chmod(0o644)
+            self.assertFalse(self.local("/api/feedback/tickets")["ok"])
+
+    def fresh_history(self):
+        # A fresh interpreter must be able to read the local history without the network.
+        script = """
+import http.client, json, os, sys
+from unittest.mock import patch
+sys.path[:0] = [sys.argv[1], os.path.join(sys.argv[1], 'panel')]
+with patch.object(http.client, 'HTTPSConnection', side_effect=AssertionError('unexpected network')):
+    import server
+    print(json.dumps(server.hub_tickets()))
+"""
+        result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", script, str(root)],
+                                env={**os.environ, "REWARDS_DATA_DIR": str(self.data)},
+                                capture_output=True, check=True, timeout=30)
+        self.assertNotIn(self.token.encode(), result.stdout + result.stderr)
+        tickets = self.local("/api/feedback/tickets")
+        self.assertEqual(json.loads(result.stdout), tickets)
+        return tickets["tickets"]
+
+    def test_restart_and_exports(self):
+        self.create()
+        row, = self.fresh_history()
+        self.assertEqual((row["code"], row["type"], row["status"]), (self.code, "登录问题", "open"))
+        self.assertTrue(row["summary"])
+        self.assertEqual((row["createdAt"], row["updatedAt"], row["unreadCount"]), (self.created, self.created, 0))
+        self.conn.request.assert_not_called()
+        config = self.data / "config.json"
+        config.write_text("{}", encoding="utf-8")
+        with patch.object(server, "ROOT", self.data), patch.object(server, "CONFIG_FILE", config):
+            backup = self.local("/api/settings/backup")
+            self.assertTrue(backup["ok"], backup)
+            for value in (backup["backup"], self.local("/api/diagnostics"), self.local("/api/feedback?report=1")):
+                self.assertNotIn(self.code, json.dumps(value))
+        for path in self.data.rglob("*"):
+            if path.is_file():
+                data = path.read_bytes()
+                if os.name == "nt" or path.suffix in (".bak", ".log", ".tmp"):
+                    self.assertNotIn(self.token.encode(), data)
+                self.assertNotIn(self.form["description"].encode(), data)
+
+    def sync(self, status="in_progress", *, updated=None, **fields):
+        echo = self.detail(status, **fields)
+        if updated is not None:
+            echo["ticket"]["updatedAt"] = updated
+        self.conn.getresponse.side_effect = [self.response(200, echo)]
+        result = self.action("ticket")
+        self.assertTrue(result["ok"], result)
+        self.check_remote("GET")
+        return result
+
+    def test_author_receipts_change_without_new_messages_or_timestamp(self):
+        self.create()
+        pending = self.sync("open", messages=[], unreadCount=0, authorReadAt=None, authorLastSeen=0)
+        self.assertIsNone(pending["authorReadAt"])
+        self.assertEqual(pending["ticket"]["status"], "open")
+        stamp = self.created + 10
+        opened = self.sync(messages=[], unreadCount=0, authorReadAt=stamp, authorLastSeen=0)
+        self.assertEqual((opened["ticket"]["status"], opened["authorReadAt"]), ("in_progress", stamp))
+        self.assertEqual(opened["messages"], [])
+        # User read admin #11, author has not read user #14 yet, admin #21 is unread.
+        fields = dict(lastSeen=11, unreadCount=1, authorReadAt=stamp)
+        before = self.sync(authorLastSeen=0, **fields)
+        after = self.sync(authorLastSeen=14, **fields)
+        self.assertEqual(before["messages"], after["messages"])
+        self.assertEqual(before["ticket"]["updatedAt"], after["ticket"]["updatedAt"])
+        self.assertEqual((before["authorLastSeen"], after["authorLastSeen"]), (0, 14))
+        legacy = self.sync(lastSeen=11, unreadCount=1)
+        for row in (after["ticket"], legacy["ticket"], *self.fresh_history()):
+            self.assertEqual((row["authorReadAt"], row["authorLastSeen"]), (stamp, 14))
+            self.assertEqual((row["lastSeen"], row["unreadCount"]), (11, 1))
+            self.assertFalse(row["progressUnread"])
+
+    def test_legacy_echo_does_not_invent_read_times_or_enable_attachments(self):
+        self.create()
+        for extra, expected in (({}, False), ({"attachmentsEnabled": "true"}, False),
+                                ({"attachmentsEnabled": True}, True)):
+            detail = self.sync(attachments=[{"url": self.token}], **extra)
+            self.assertIs(detail["attachmentsEnabled"], expected)
+            self.assertIsNone(detail.get("authorReadAt"))
+            self.assertIsNone(detail["ticket"].get("authorReadAt"))
+            self.assertNotIn("attachments", detail)
+
+    def test_fix_without_reply_is_local_and_persistent(self):
+        self.create()
+        version = self.created + 300
+        fixed = self.sync("fixed", messages=[], unreadCount=0, authorReadAt=None, authorLastSeen=0)
+        self.assertEqual(fixed["messages"], [])
+        self.assertEqual(fixed["ticket"]["progressId"], version)
+        self.assertTrue(fixed["ticket"]["progressUnread"])
+        self.conn.request.reset_mock()
+        row, = self.fresh_history()
+        self.assertTrue(row["progressUnread"])
+        self.assertEqual((row["unreadCount"], row["lastSeen"]), (0, 0))
+        for invalid in (True, 0, str(version), version + 1):
+            self.action("progress", progressId=invalid)
+            self.assertTrue(self.local("/api/feedback/tickets")["tickets"][0]["progressUnread"])
+        ack = self.action("progress", progressId=version)
+        self.assertTrue(ack["ok"], ack)
+        self.assertFalse(ack["ticket"]["progressUnread"])
+        row, = self.fresh_history()
+        self.assertFalse(row["progressUnread"])
+        self.assertGreater(row["lastProgressSeen"], 0)
+        self.assertEqual(row["lastProgressSeen"], ack["ticket"]["lastProgressSeen"])
+        self.conn.request.assert_not_called()
+        # A new reply on an already acknowledged fix must not reissue the fix reminder.
+        same = self.sync("fixed", updated=version + 80)
+        self.assertEqual(same["unreadCount"], 2)
+        self.assertFalse(same["ticket"]["progressUnread"])
+
+    def test_reply_and_fix_have_independent_read_positions(self):
+        self.create()
+        stamp = self.created + 5
+        fixed = self.sync("fixed", authorReadAt=stamp, authorLastSeen=14)
+        ticket = fixed["ticket"]
+        self.assertTrue(ticket["progressUnread"])
+        self.assertEqual(ticket["unreadCount"], 2)
+        self.conn.getresponse.side_effect = [self.response(200, {"ok": True, "lastSeen": 11, "unreadCount": 1})]
+        self.assertTrue(self.action("read", messageId=11)["ok"])
+        row, = self.local("/api/feedback/tickets")["tickets"]
+        self.assertTrue(row["progressUnread"])
+        progress = self.action("progress", progressId=ticket["progressId"])["ticket"]
+        self.assertEqual((progress["unreadCount"], progress["lastSeen"]), (1, 11))
+        self.assertFalse(progress["progressUnread"])
+        self.conn.getresponse.side_effect = [
+            self.response(200, {"ok": True, "lastSeen": 21, "unreadCount": 0}),
+            self.response(201, {"ok": True, "messageId": 31, "createdAt": self.created + 400, "status": "open"})]
+        self.assertTrue(self.action("read", messageId=21)["ok"])
+        sent = self.action("reply", body="复测仍需调整", consent=True)
+        self.assertEqual(sent["status"], "open")
+        row, = self.local("/api/feedback/tickets")["tickets"]
+        self.assertEqual((row["status"], row["authorLastSeen"], row["lastSeen"]), ("open", 14, 21))
+        messages = fixed["messages"] + [{"author": "user", "id": 31, "body": "复测仍需调整",
+                                         "created_at": self.created + 400}]
+        fields = dict(messages=messages, lastSeen=21, unreadCount=0, authorReadAt=stamp)
+        pending = self.sync("open", updated=self.created + 400, authorLastSeen=14, **fields)
+        seen = self.sync("open", updated=self.created + 400, authorLastSeen=31, **fields)
+        self.assertEqual((pending["authorLastSeen"], seen["authorLastSeen"]), (14, 31))
+        self.assertEqual((seen["authorReadAt"], seen["lastSeen"]), (stamp, 21))
+        again = self.sync("fixed", updated=self.created + 500, authorLastSeen=31, **fields)
+        self.assertTrue(again["ticket"]["progressUnread"])
+        self.assertEqual(again["ticket"]["progressId"], self.created + 500)
+        self.action("progress", progressId=ticket["progressId"])
+        row, = self.local("/api/feedback/tickets")["tickets"]
+        self.assertTrue(row["progressUnread"], "A delayed acknowledgment cleared a newer fix")
+
+    def test_account_scope_cannot_be_overridden_by_a_receipt_code(self):
+        hub = server.feedback_hub
+        first = hashlib.sha256(b"first").hexdigest()
+        second = hashlib.sha256(b"second").hexdigest()
+        payload = {"appId": "rewards", "summary": "账户专属反馈", "description": "测试详情", "kind": "bug"}
+        self.conn.getresponse.side_effect = [self.response(201, self.receipt)]
+        self.assertTrue(hub.submit(self.data, payload, "其他", owner=first)["stored"])
+        self.assertNotIn(first.encode(), self.conn.request.call_args.args[2])
+        rows = hub.tickets(self.data, owner=first)["tickets"]
+        self.assertEqual([row["code"] for row in rows], [self.code])
+        self.assertNotIn(first, json.dumps(rows))
+        self.assertNotIn(self.token, json.dumps(rows))
+        self.conn.request.reset_mock()
+        for owner in ("", second):
+            self.assertEqual(hub.tickets(self.data, owner=owner)["tickets"], [])
+            for action, params in (("ticket", {}), ("ticket", {"owner": first}), ("read", {"messageId": 11}),
+                                   ("progress", {"progressId": self.created}),
+                                   ("reply", {"body": "不同账号", "consent": True})):
+                result = hub.ticket(self.data, action, {"code": self.code, **params}, server.feedback_text, owner=owner)
+                self.assertFalse(result["ok"], result)
+                self.assertNotIn(self.token, json.dumps(result))
+        self.conn.request.assert_not_called()
+
+    def test_proxy_only_tunnels_to_echo_and_respects_bypass(self):
+        self.create()
+        self.proxies.return_value = {"https": "http://proxy.invalid:3128"}
+        with patch.object(server.feedback_hub, "proxy_bypass", return_value=False) as bypass:
+            self.conn.getresponse.side_effect = [self.response(200, self.detail()), self.response(200, self.detail())]
+            self.assertTrue(self.action("ticket")["ok"])
+            self.connect.assert_called_with("proxy.invalid", 3128, timeout=10)
+            self.conn.set_tunnel.assert_called_once_with(server.feedback_hub.HOST, 443)
+            self.assertEqual(self.conn.request.call_args.args[3]["X-Ticket-Token"], self.token)
+            bypass.return_value = True
+            self.assertTrue(self.action("ticket")["ok"])
+            self.connect.assert_called_with(server.feedback_hub.HOST, timeout=10)
+            self.assertEqual(self.conn.set_tunnel.call_count, 1)
+
+    def test_panel_switch_keeps_old_receipts_separate(self):
+        self.create()
+        with patch.object(server.acct, "load", return_value={"active": "first@example.invalid"}) as account:
+            self.assertTrue(self.local("/api/feedback/tickets")["hasLocal"])
+            legacy = self.local("/api/feedback/tickets?scope=local")["tickets"]
+            self.assertEqual([r["code"] for r in legacy], [self.code])
+            self.assertFalse(self.action("ticket")["ok"])
+            self.conn.request.assert_not_called()
+            new = {**self.receipt, "ticketCode": "FP-AAAA-1111"}
+            self.conn.getresponse.side_effect = [self.response(201, new)]
+            self.assertTrue(self.local("/api/feedback/submit", self.form)["stored"])
+            self.assertNotIn(b"first@example.invalid", self.conn.request.call_args.args[2])
+            account.return_value = {"active": "second@example.invalid"}
+            self.assertEqual(self.local("/api/feedback/tickets")["tickets"], [])
+            self.assertFalse(self.local("/api/feedback/ticket", {"code": new["ticketCode"]})["ok"])
+            account.return_value = {"active": "FIRST@example.invalid"}
+            current = self.local("/api/feedback/tickets")["tickets"]
+            self.assertEqual([r["code"] for r in current], [new["ticketCode"]])
+
+    def test_preload_partial_read_and_delayed_response(self):
+        self.create()
+        updated = self.detail()
+        updated["messages"][0]["body"] += " " + self.token
+        self.conn.getresponse.side_effect = [
+            self.response(200, updated), self.response(200, {"ok": True, "lastSeen": 11, "unreadCount": 1}),
+            self.response(200, self.detail())]
+        detail = self.action("ticket")
+        self.assertEqual(detail["ticket"]["description"], self.form["description"])
+        self.assertEqual([m["id"] for m in detail["messages"]], [11, 14, 21])
+        self.check_remote("GET")
+        row, = self.local("/api/feedback/tickets")["tickets"]
+        self.assertEqual((row["unreadCount"], row["updatedAt"]), (2, self.created + 300))
+        for invalid in (True, 0, 1, 14, 100, self.created, "21"):
+            self.assertFalse(self.action("read", messageId=invalid)["ok"])
+        self.assertEqual(self.conn.request.call_count, 1)
+        seen = self.action("read", messageId=11)
+        self.check_remote("POST", "/read", {"messageId": 11})
+        self.assertEqual((seen["lastSeen"], seen["unreadCount"]), (11, 1))
+        stale = self.action("ticket")
+        self.assertEqual((stale["lastSeen"], stale["unreadCount"]), (11, 1))
+
+    def test_read_offline_retries_and_old_echo_fallback(self):
+        self.create()
+        legacy = self.detail()
+        del legacy["lastSeen"], legacy["unreadCount"]
+        self.conn.getresponse.side_effect = [
+            self.response(200, self.detail()), TimeoutError(self.token),
+            self.response(200, self.detail()), self.response(200, {"ok": True, "lastSeen": 11, "unreadCount": 1}),
+            self.response(200, legacy), self.response(200, legacy)]
+        self.assertTrue(self.action("ticket")["ok"])
+        self.assertFalse(self.action("read", messageId=11)["ok"])
+        record = feedback_store.get_record(self.data, self.code)
+        self.assertEqual((record["lastSeen"], record["pendingRead"]), (0, 11))
+        synced = self.action("ticket")
+        self.assertEqual((synced["lastSeen"], synced["unreadCount"]), (11, 1))
+        self.check_remote("POST", "/read", {"messageId": 11})
+        self.assertEqual(self.action("ticket")["unreadCount"], 1)
+        self.conn.request.reset_mock()
+        self.assertTrue(self.action("read", messageId=21)["ok"])
+        self.conn.request.assert_not_called()
+        self.assertEqual(self.action("ticket")["unreadCount"], 0)
+
+    def test_reply_redaction_confirmation_and_reopen(self):
+        self.create()
+        text = "复测仍出错\nCookie: fixture\nexample@example.invalid"
+        for invalid in ("", " " * 10, "📌" * 1001):
+            self.assertFalse(self.action("reply", body=invalid, consent=True)["ok"])
+        self.assertFalse(self.action("reply", body="未确认", consent=False)["ok"])
+        clean = self.action("reply", body=text, consent=True)
+        self.assertFalse(clean["ok"])
+        self.assertEqual(clean["body"], server.feedback_text(text))
+        self.conn.request.assert_not_called()
+        for i, status in enumerate(("fixed", "closed")):
+            with self.subTest(status=status):
+                detail = self.detail(status)
+                detail["ticket"]["updatedAt"] += i * 200
+                submitted = {"ok": True, "messageId": 30 + i, "status": "open", "createdAt": self.created + 400 + i * 200}
+                self.conn.getresponse.side_effect = [
+                    self.response(200, detail), self.response(429, {"error": self.token}), self.response(201, submitted)]
+                self.assertEqual(self.action("ticket")["ticket"]["status"], status)
+                self.assertFalse(self.action("reply", body=clean["body"], consent=True)["ok"])
+                sent = self.action("reply", body=clean["body"], consent=True)
+                self.assertTrue(sent["ok"], sent)
+                self.assertEqual((sent["status"], sent["messageId"]), ("open", submitted["messageId"]))
+                self.check_remote("POST", "/reply", {"body": clean["body"]})
+                row, = self.local("/api/feedback/tickets")["tickets"]
+                self.assertEqual((row["status"], row["updatedAt"]), ("open", submitted["createdAt"]))
+
+    def test_bad_receipts_and_no_private_lookup_by_number(self):
+        self.assertFalse(self.action("ticket")["ok"])
+        for code in (self.code, "invalid", "", None):
+            self.assertFalse(self.action("ticket", code=code, token=self.token)["ok"])
+        self.connect.assert_not_called()
+        for override in ({"appId": "other"}, {"ticketCode": "not-a-code"}, {"token": ""}, {"token": "z" * 48}):
+            self.conn.getresponse.side_effect = [self.response(201, {**self.receipt, **override})]
+            result = self.local("/api/feedback/submit", self.form)
+            self.assertEqual(result["ok"], "token" in override)
+            self.assertFalse(result.get("stored"))
+        self.assertEqual(self.local("/api/feedback/tickets")["tickets"], [])
+        self.conn.request.reset_mock()
+        self.conn.getresponse.side_effect = [self.response(201, self.receipt)]
+        with patch.object(feedback_store, "put_record", side_effect=feedback_store.StoreError(self.token)):
+            outcome = self.local("/api/feedback/submit", self.form)
+        self.assertTrue(outcome["ok"])
+        self.assertEqual(outcome["ticketCode"], self.code)
+        self.assertFalse(outcome["stored"])
+        self.assertTrue(outcome["msg"])
+        self.assertEqual(self.conn.request.call_count, 1)
+
+    def test_invalid_details_keep_local_receipt(self):
+        self.create()
+        self.conn.getresponse.side_effect = [TimeoutError(self.token)]
+        outcome = self.action("reply", body="更新后的复测结果", consent=True)
+        self.assertFalse(outcome["ok"])
+        self.assertTrue(outcome["uncertain"])
+        self.assertEqual(self.conn.request.call_count, 1)
+        for key, value in (("appId", "other"), ("code", "FP-1234-1234")):
+            detail = self.detail()
+            detail["ticket"][key] = value
+            self.conn.getresponse.side_effect = [self.response(200, detail)]
+            self.assertFalse(self.action("ticket")["ok"])
+        for status in (403, 429, 503):
+            self.conn.getresponse.side_effect = [self.response(status, {"msg": self.token})]
+            self.assertFalse(self.action("ticket")["ok"])
+        row, = self.local("/api/feedback/tickets")["tickets"]
+        self.assertEqual((row["code"], row["status"]), (self.code, "open"))
+
+    def test_double_click_sends_only_once(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        def overlap(path, body, reply):
+            started, release = threading.Event(), threading.Event()
+
+            def pending():
+                started.set()
+                if not release.wait(5):
+                    raise TimeoutError()
+                return self.response(201, reply)
+
+            self.conn.request.reset_mock()
+            self.conn.getresponse.side_effect = pending
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                first = pool.submit(self.local, path, body)
+                try:
+                    self.assertTrue(started.wait(5))
+                    self.assertFalse(self.local(path, body)["ok"])
+                finally:
+                    release.set()
+                self.assertTrue(first.result(timeout=5)["ok"])
+            self.assertEqual(self.conn.request.call_count, 1)
+
+        overlap("/api/feedback/submit", self.form, self.receipt)
+        overlap("/api/feedback/reply", {"code": self.code, "body": "补充说明", "consent": True},
+                {"ok": True, "messageId": 33, "status": "open", "createdAt": self.created + 500})
 
 
 class AppearanceTests(unittest.TestCase):

@@ -11,7 +11,7 @@ Rewards 面板后端（便携版）
 """
 from __future__ import annotations
 
-import http.client
+import hashlib
 import json
 import os
 import secrets
@@ -75,7 +75,7 @@ import account_holds
 import run_history
 import diagnostics
 import updates
-from panel import browser_script, browser_download
+from panel import browser_script, browser_download, feedback_hub
 from panel.task_log import ACTIVITY_RESPONSE, POINTS_RESULT
 from windows_notifications import REWARDS_DASHBOARD, valid_run_id
 
@@ -1686,12 +1686,12 @@ def _switch_account(email: str) -> dict:
     return _switch_status(job)
 
 
-FEEDBACK_HOST = "shmi1y-feedback.shmi1y.workers.dev"
 FEEDBACK_TYPES = ("任务失败", "登录问题", "余额问题", "定时计划", "油猴模式", "界面问题", "功能建议", "其他")
 
 
 def feedback_text(text: str) -> str:
     text = RE_ANSI.sub("", text)
+    text = feedback_hub.TOKEN.sub("[已隐藏凭据]", text)
     # Remove the whole remainder of a credentials line, including quoted JSON values.
     text = re.sub(r"""(?i)(?:api[-_ ]?key|authorization|bearer|cookie|password|passwd|pwd|totp|secret|密码|密钥|令牌|"""
                   r"""session(?:[-_ ]?id)?|token|proxy(?:[-_]?(?:user(?:name)?|pass|url))?|代理地址)["']?[:=： \t][^\r\n]*""",
@@ -1745,6 +1745,15 @@ def feedback_log(run):
     return "\n".join(reversed(result))
 
 
+def _feedback_owner() -> str:
+    # The selected Rewards account belongs to this panel, never to Echo.
+    # Empty owner is the original OS-user store, also used before first login.
+    active = acct.load(DATA_DIR, read_only=True).get("active")
+    if not active:
+        return ""
+    return hashlib.sha256(("rewards:feedback:" + active.strip().casefold()).encode()).hexdigest()
+
+
 def hub_feedback(body, *, preview=False):
     text = body.get("description") if isinstance(body, dict) else None
     if not isinstance(text, str) or not text.strip() or len(text) > 32000 or re.search(r"[\ud800-\udfff]", text):
@@ -1760,33 +1769,36 @@ def hub_feedback(body, *, preview=False):
     clean_log = feedback_text(log)
     if clean != text.strip() or clean_log != log.strip():
         return {"ok": False, "description": clean, "runLog": clean_log, "msg": "已隐藏疑似敏感信息，请重新检查正文并确认发送。"}
-    if len(clean.encode("utf-16-le")) > 8000:
+    if not clean or len(clean.encode("utf-16-le")) > 8000:
         return {"ok": False, "msg": "正文超过 4000 字，请精简后提交，或保存 TXT。"}
     platform = "Windows" if WINDOWS else "Docker" if CONTAINER else "Linux"
+    actual = re.search(r"(?m)^实际结果[：:][ \t]*(.+)$", clean)
+    heading = (actual[1] if actual else clean.splitlines()[0]).strip()
+    summary = heading[:60] or "Rewards · " + body["type"]
     payload = {"appId": "rewards", "kind": "suggestion" if body["type"] == "功能建议" else "bug",
-               "summary": "Rewards · " + body["type"], "description": clean,
+               "summary": summary, "description": clean,
                "source": platform.lower(), "platform": platform, "version": portable_version() or ""}
     if clean_log:
         # The hub caps individual diagnostic strings at 4000 UTF-16 units.
         payload["diagnostics"] = {"runLog": [clean_log[i:i+2000] for i in range(0, len(clean_log), 2000)]}
-    conn = http.client.HTTPSConnection(FEEDBACK_HOST, timeout=10)
     try:
-        conn.request("POST", "/api/feedback", json.dumps(payload, ensure_ascii=False).encode(),
-                     {"Content-Type": "application/json"})
-        response = conn.getresponse()
-        if response.status == 429:
-            return {"ok": False, "msg": "提交过于频繁，请稍后再试或复制正文。"}
-        if response.status == 201:
-            result = json.loads(response.read(8192))
-            if isinstance(result, dict) and result.get("appId") == "rewards":
-                code = result.get("ticketCode")
-                if isinstance(code, str) and re.fullmatch(r"FP-[A-Z0-9]{4}-[A-Z0-9]{4}", code):
-                    return {"ok": True, "ticketCode": code}
-    except (OSError, http.client.HTTPException, ValueError):
-        pass
-    finally:
-        conn.close()
-    return {"ok": False, "msg": "未能确认提交结果，请保留正文，稍后再试。"}
+        owner = _feedback_owner()
+    except acct.AccountStoreError:
+        return {"ok": False, "msg": "无法确认当前账号，反馈未发送。请检查账号配置后重试。"}
+    return feedback_hub.submit(DATA_DIR, payload, body["type"], owner=owner)
+
+
+def hub_tickets(*, local=False):
+    return feedback_hub.tickets(DATA_DIR, owner="" if local else _feedback_owner())
+
+
+def hub_ticket(action, body):
+    # A client can opt into the unassigned history, never select another account.
+    local = isinstance(body, dict) and body.get("scope") == "local"
+    if local:
+        body = {key: value for key, value in body.items() if key != "scope"}
+    return feedback_hub.ticket(DATA_DIR, action, body, feedback_text,
+                               owner="" if local else _feedback_owner())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1835,6 +1847,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _error_message(self, exc: Exception) -> str:
+        if self.path.startswith("/api/feedback"):
+            return "反馈服务暂时不可用，请稍后重试。"
+        return str(exc)
+
     def do_GET(self) -> None:  # noqa: N802
         if self.path == SCRIPT_INSTALL_PATH:
             if not WINDOWS or self.headers.get("Host") != f"127.0.0.1:{PORT}":
@@ -1857,11 +1874,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._route_get()
         except acct.AccountStoreError as exc:
-            self._send(503, json.dumps({"ok": False, "accountError": True, "msg": str(exc)},
+            self._send(503, json.dumps({"ok": False, "accountError": True, "msg": self._error_message(exc)},
                                        ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
         except Exception as exc:  # noqa: BLE001
             try:
-                self._send(500, json.dumps({"ok": False, "msg": str(exc)}, ensure_ascii=False).encode("utf-8"),
+                self._send(500, json.dumps({"ok": False, "msg": self._error_message(exc)}, ensure_ascii=False).encode("utf-8"),
                            "application/json; charset=utf-8")
             except Exception:
                 pass
@@ -1903,6 +1920,11 @@ class Handler(BaseHTTPRequestHandler):
                 result = UPDATE_DOWNLOADS.status()
             else:
                 result = export_settings()
+            self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+            return
+        if self.path in ("/api/feedback/tickets", "/api/feedback/tickets?scope=local"):
+            result = hub_tickets(local=self.path.endswith("?scope=local"))
             self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
             return
@@ -2061,7 +2083,7 @@ class Handler(BaseHTTPRequestHandler):
             self._route_post()
         except Exception as exc:  # noqa: BLE001
             try:
-                self._send(500, json.dumps({"ok": False, "msg": str(exc)}, ensure_ascii=False).encode("utf-8"),
+                self._send(500, json.dumps({"ok": False, "msg": self._error_message(exc)}, ensure_ascii=False).encode("utf-8"),
                            "application/json; charset=utf-8")
             except Exception:
                 pass
@@ -2099,7 +2121,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route_post(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
-        if self.path in ("/api/feedback/preview", "/api/feedback/submit") and (
+        if self.path.startswith("/api/feedback/") and (
                 self.headers.get_content_type() != "application/json" or not 0 < length <= 200_000):
             self._send(400, b'{"ok":false}', "application/json")
             return
@@ -2300,6 +2322,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = {"ok": False, "msg": "直连设置保存失败"}
         elif self.path in ("/api/feedback/preview", "/api/feedback/submit"):
             result = hub_feedback(body, preview=self.path.endswith("/preview"))
+        elif self.path in ("/api/feedback/ticket", "/api/feedback/read", "/api/feedback/reply", "/api/feedback/progress"):
+            result = hub_ticket(self.path.rsplit("/", 1)[1], body)
         elif self.path == "/api/prefs":
             result = set_prefs(body)
         elif self.path == "/api/accounts/bulk":

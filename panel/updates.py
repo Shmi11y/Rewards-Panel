@@ -36,7 +36,7 @@ def _program_path(root: Path, member: str) -> Path | None:
     if (any(not part or part in {".", ".."} or part.endswith((".", " "))
             or any(char in part for char in ':\\<>|?*"') for part in parts)
             or parts[0].casefold() in USER_FOLDERS or [p.casefold() for p in parts[:2]] == ["app", "logs"]
-            or any(part.casefold().startswith(".env")
+            or any(part.casefold().startswith((".env", ".feedback-"))
                    or part.casefold() in {"sessions", "accounts.json", "config.json", "sessions.db"}
                    for part in parts)):
         return None

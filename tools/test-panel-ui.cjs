@@ -34,6 +34,8 @@ const responses = {
     '/api/status':status, '/api/actions':{actions}, '/api/runs':{runs:[run]},
     '/api/prefs':prefs, '/api/config':{items:config}, '/api/logs':{lines},
     '/api/ui':{ok:true}, '/api/notifications':{notifications:[],unread:0,muted:[]},
+    '/api/selftest':{checks:[]}, '/api/update/status':{state:'idle'}, '/api/update/rollback':{},
+    '/api/feedback/tickets':{ok:true,tickets:[]},
     '/api/accounts/login':{ok:true,job:'fixture'},
     '/api/login-status':{state:'failed',msg:'无法解析 Rewards 域名'},
 };
@@ -146,6 +148,224 @@ async function testLoginFeedback(page) {
     await page.locator('#accGrid [data-act=login]').first().click();
     await page.waitForSelector('#toast:has-text("登录成功，余额待确认")');
     assert(await page.isHidden('#accountLoginFeedback'));
+}
+
+async function testFeedbackCenter(page) {
+    // All responses simulate the local Python proxy, never the public service.
+    const code='FP-TEST-1234', row='#feedbackTickets button[data-ticket="'+code+'"]';
+    const submit=[], reads=[], replies=[], messages=[], progress=[];
+    let offline=false, detailRequests=0;
+    const clean='复测仍然失败 [已隐藏]', author='请复测 <b>当前版本</b>';
+    const ticket={code,kind:'bug',type:'任务失败',summary:'Rewards · 任务失败',status:'open',
+        createdAt:now*1000,updatedAt:now*1000,unreadCount:0,lastSeen:0,
+        authorReadAt:null,authorLastSeen:0,progressId:0,progressUnread:false,lastProgressSeen:0};
+    const fixed=()=>{
+        ticket.updatedAt+=1000;
+        Object.assign(ticket,{status:'fixed',progressId:ticket.updatedAt,progressUnread:true});
+    };
+    const hiddenBadge=selector=>page.$eval(selector,el=>el.hidden);
+    const path=origin+'/api/feedback/*';
+    const handler=route=>{
+        const req=route.request(), action=new URL(req.url()).pathname.split('/').pop();
+        const send=json=>route.fulfill({json});
+        if(action==='tickets') return send({ok:true,tickets:submit.length?[ticket]:[]});
+        const data=req.postDataJSON();
+        if(action==='submit'){
+            submit.push(data);
+            return send({ok:true,stored:true,ticketCode:code});
+        }
+        if(action==='ticket'){
+            detailRequests++;
+            if(offline) return send({ok:false,msg:'暂时无法同步反馈，请稍后刷新。'});
+            return send({ok:true,ticket:{...ticket,description:submit[0].description},
+                messages,lastSeen:ticket.lastSeen,unreadCount:ticket.unreadCount,attachmentsEnabled:false,
+                authorReadAt:ticket.authorReadAt,authorLastSeen:ticket.authorLastSeen});
+        }
+        if(action==='progress'){
+            progress.push({code:data.code,progressId:data.progressId});
+            if(data.code!==code || data.progressId!==ticket.progressId) return send({ok:false});
+            ticket.lastProgressSeen=data.progressId;
+            ticket.progressUnread=false;
+            return send({ok:true,ticket});
+        }
+        if(action==='read'){
+            reads.push({code:data.code,messageId:data.messageId});
+            ticket.lastSeen=data.messageId;
+            ticket.unreadCount=messages.filter(m=>m.author==='admin' && m.id>ticket.lastSeen).length;
+            return send({ok:true,lastSeen:ticket.lastSeen,unreadCount:ticket.unreadCount});
+        }
+        if(action==='reply'){
+            replies.push(data);
+            if(replies.length===1) return send({ok:false,body:clean,msg:'请复核脱敏后的内容'});
+            if(replies.length===2) return send({ok:false,msg:'发送过于频繁，请稍后再试'});
+            ticket.status='open';
+            ticket.updatedAt+=1000;
+            messages.push({id:101,author:'user',body:data.body,created_at:ticket.updatedAt});
+            return send({ok:true,messageId:101,status:ticket.status,createdAt:ticket.updatedAt});
+        }
+        return route.fallback();
+    };
+    await page.route(path,handler);
+    try {
+        await page.click('header [data-nav=about]');
+        await page.click('[data-quick=feedback]');
+        await page.fill('#feedbackDescription','今日任务未完成');
+        await page.click('#prepareFeedback');
+        await page.waitForSelector('#feedbackPreview');
+        assert(await page.isDisabled('#hubSend'));
+        await page.check('#hubConsent');
+        await page.dblclick('#hubSend');
+        await page.waitForSelector('#hubResult:has-text("'+code+'")');
+        assert.equal(submit.length,1);
+        assert.equal(submit[0].consent,true);
+        await page.click('#feedbackNew');
+        assert.equal(await page.inputValue('#feedbackDescription'),'');
+        assert(!await page.isDisabled('#feedbackDescription'));
+        assert(!await page.isChecked('#hubConsent'));
+        assert(await page.isHidden('#feedbackPreview'));
+        await page.click('#feedbackMineTab');
+        await page.waitForSelector(row+':has-text("待处理")');
+        await page.waitForSelector(row+':has-text("等待作者查看")');
+        Object.assign(ticket,{status:'in_progress',authorReadAt:ticket.createdAt+250,updatedAt:ticket.createdAt+250});
+        await page.click('#feedbackRefresh');
+        await page.waitForSelector(row+':has-text("正在处理"):has-text("作者已读")');
+        assert(await hiddenBadge('#feedbackTabBadge'));
+        // A status-only fix must survive list refresh without inventing a message.
+        fixed();
+        const firstFix={code,progressId:ticket.progressId};
+        await page.click('#feedbackRefresh');
+        await page.waitForSelector(row+':has-text("已修复")');
+        await page.waitForSelector('#feedbackTabProgress:not([hidden])');
+        assert(!await hiddenBadge('#feedbackInboxProgress'));
+        assert(await hiddenBadge('#feedbackInboxBadge'));
+        assert(await hiddenBadge('#feedbackTabBadge'));
+        await page.click('#feedbackRefresh');
+        await page.waitForSelector('#feedbackRefresh:enabled');
+        assert.deepEqual(progress,[]);
+        await page.click(row);
+        await page.waitForSelector('#feedbackTicketTitle:has-text("作者已读"):has-text("已修复")');
+        await page.waitForSelector('#feedbackTabProgress[hidden]',{state:'attached'});
+        assert.deepEqual(progress,[firstFix]);
+        assert.deepEqual(reads,[]);
+        assert(await hiddenBadge('#feedbackInboxProgress'));
+        assert(!(await page.textContent('#feedbackThread')).includes('作者回复'));
+        await page.click('#feedbackDialog form[method=dialog] button');
+        await page.click('[data-about=support]');
+        await page.click('#openFeedback');
+        await page.click('#feedbackMineTab');
+        Object.assign(ticket,{status:'closed',unreadCount:2,updatedAt:ticket.createdAt+2000,
+            progressId:0,authorLastSeen:79});
+        messages.push({id:60,author:'admin',body:'已经收到，我来排查。',created_at:ticket.createdAt+500},
+            {id:65,author:'admin',body:author,created_at:ticket.createdAt+1000},
+            {id:79,author:'user',body:'已收到回复',created_at:ticket.updatedAt});
+        await page.click('#feedbackRefresh');
+        await page.waitForSelector(row+':has-text("已关闭")');
+        await page.waitForSelector('#feedbackTabBadge:not([hidden])');
+        assert(!await page.$eval('#feedbackInboxBadge',el=>el.hidden));
+        assert.deepEqual(reads,[]);
+        // Opening a ticket alone must not mark an off-screen author reply read.
+        const marker='#feedbackThread [data-author-id="65"]';
+        const earlier='#feedbackThread [data-author-id="60"]';
+        const hidden=await page.addStyleTag({content:earlier+'{display:none!important}'});
+        await page.click(row);
+        await page.waitForSelector(marker,{state:'attached'});
+        await page.$eval(marker,el=>el.scrollIntoView({block:'center'}));
+        // Seeing the later reply cannot move Echo's cursor past a hidden one.
+        await page.waitForTimeout(650);
+        const thread=await page.textContent('#feedbackThread');
+        assert(thread.includes('今日任务未完成') && thread.includes(author) && thread.includes('已收到回复'));
+        assert.deepEqual(reads,[]);
+        // Headless Chromium keeps tabs foregrounded. Simulate a hidden panel
+        // while the reply comes into view, including a full dwell interval.
+        await page.addScriptTag({content:"Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))"});
+        const hiddenRequests=detailRequests;
+        await page.addScriptTag({content:"window.dispatchEvent(new Event('online'));window.dispatchEvent(new Event('focus'))"});
+        await hidden.evaluate(el=>el.remove());
+        await page.$eval(earlier,el=>el.scrollIntoView({block:'center'}));
+        await page.waitForTimeout(650);
+        assert.deepEqual(reads,[]);
+        assert.equal(detailRequests,hiddenRequests);
+        await page.addScriptTag({content:"delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('focus'))"});
+        await page.waitForSelector('#feedbackTabBadge[hidden]',{state:'attached'});
+        assert.equal(detailRequests,hiddenRequests+1);
+        assert.deepEqual(reads,[{code,messageId:65}]);
+        assert(await page.$eval('#feedbackInboxBadge',el=>el.hidden));
+        const reply=async()=>{
+            await page.check('#feedbackReplyConsent');
+            await page.dblclick('#feedbackReplySend');
+        };
+        await page.fill('#feedbackReply','复测仍然失败 '+first);
+        assert(await page.isDisabled('#feedbackReplySend'));
+        await reply();
+        await page.waitForFunction(value=>document.getElementById('feedbackReply').value===value,clean);
+        assert(!await page.isChecked('#feedbackReplyConsent'));
+        await reply();
+        await page.waitForSelector('#feedbackReplyStatus:has-text("频繁")');
+        assert.equal(await page.inputValue('#feedbackReply'),clean);
+        await reply();
+        await page.waitForSelector('#feedbackThread:has-text("复测仍然失败")');
+        assert.equal(await page.inputValue('#feedbackReply'),'');
+        assert.equal(replies.length,3);
+        assert(replies.every(item=>item.consent && item.code===code));
+        assert.equal(replies[2].body,clean);
+        await page.waitForSelector('#feedbackThread:has-text("追评待阅"):has-text("追评已读")');
+        assert((await page.textContent('#feedbackTicketTitle')).includes('作者已读'));
+        // Recover from an offline refresh without touching the live draft. Trigger
+        // the button programmatically so that a click itself does not steal focus.
+        const draft='继续复测时发现新的情况';
+        await page.fill('#feedbackReply',draft);
+        await page.$eval('#feedbackReply',el=>el.setSelectionRange(2,5));
+        const refreshDetail=async()=>{
+            await page.waitForSelector('#feedbackRefresh:enabled');
+            await Promise.all([
+                page.waitForResponse(r=>new URL(r.url()).pathname==='/api/feedback/ticket'),
+                page.$eval('#feedbackRefresh',el=>el.click()),
+            ]);
+            await page.waitForSelector('#feedbackRefresh:enabled');
+            assert.deepEqual(await page.$eval('#feedbackReply',el=>
+                [el.value,el.selectionStart,el.selectionEnd,document.activeElement===el]),[draft,2,5,true]);
+        };
+        offline=true;
+        await refreshDetail();
+        assert((await page.textContent('#feedbackThread')).includes(clean));
+        offline=false;
+        // Neither updatedAt nor the message count changes when the author reads.
+        ticket.authorLastSeen=101;
+        await refreshDetail();
+        await page.waitForFunction(()=>!document.getElementById('feedbackThread').textContent.includes('追评待阅'));
+        assert.equal((await page.textContent('#feedbackThread')).split('追评已读').length-1,2);
+        assert.deepEqual(reads,[{code,messageId:65}]);
+        await page.click('#feedbackBack');
+        await page.waitForSelector(row+':has-text("待处理")');
+        // This time a fix and a reply arrive together. Viewing the progress
+        // must not clear the reply until its body scrolls into the viewport.
+        fixed();
+        ticket.unreadCount=1;
+        messages.push({id:112,author:'admin',body:'复测问题也已修复',created_at:ticket.updatedAt});
+        await page.click('#feedbackRefresh');
+        await page.waitForSelector(row+':has-text("已修复")');
+        await page.waitForSelector('#feedbackTabProgress:not([hidden])');
+        assert.equal(await page.textContent('#feedbackTabBadge'),'1');
+        assert(!await hiddenBadge('#feedbackInboxProgress'));
+        assert(!await hiddenBadge('#feedbackInboxBadge'));
+        const longThread=await page.addStyleTag({content:'#feedbackThread .original{min-height:680px!important}'});
+        await page.click(row);
+        await page.waitForSelector('#feedbackTabProgress[hidden]',{state:'attached'});
+        assert.deepEqual(progress,[firstFix,{code,progressId:ticket.progressId}]);
+        assert(!await hiddenBadge('#feedbackTabBadge'));
+        assert.deepEqual(reads,[{code,messageId:65}]);
+        assert.equal(await page.inputValue('#feedbackReply'),draft);
+        await page.click('#feedbackJumpUnread');
+        await page.waitForSelector('#feedbackTabBadge[hidden]',{state:'attached'});
+        assert.deepEqual(reads,[{code,messageId:65},{code,messageId:112}]);
+        await longThread.evaluate(el=>el.remove());
+        assert.equal(page.context().pages().length,1);
+        await page.click('#feedbackDialog form[method=dialog] button');
+        console.log('PASS feedback submission, unread visibility, author ID, reply redaction, retry and reopening');
+        console.log('PASS author read receipts, independent fix alerts, unread jump, offline drafts and follow-up reads');
+    } finally {
+        await page.unroute(path,handler);
+    }
 }
 
 async function testLoginPage(browser) {
@@ -449,6 +669,7 @@ async function test(page) {
     check(!(await page.isChecked('#onlyActive')) && (await text('#toast')).includes('保存开关失败'),'preference rollback');
     refusePrefs=false;
     await testGlass(page);
+    await testFeedbackCenter(page);
     assert.deepEqual(errors,[]);
     assert.deepEqual(failures,[]);
     console.log('PASS panel accounts, login feedback, history, log filters and export, schedules, settings, delayed writes and glass surfaces');

@@ -224,7 +224,7 @@
   .dlg p{color:var(--muted);font-size:12.5px;margin-bottom:14px}
   .dlg input{width:100%;background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:9px 12px;color:var(--text);font:inherit;outline:none}
   .dlg .foot{display:flex;justify-content:flex-end;gap:9px;margin-top:20px}
-  #feedbackDialog{width:min(650px,calc(100% - 36px));max-height:88vh;overflow:auto}
+  #feedbackDialog{width:min(680px,calc(100% - 32px));max-height:90dvh;overflow:auto}
   .feedback-form{display:grid;gap:12px}
   .feedback-form label{display:grid;gap:5px;color:var(--muted);font-size:12.5px}
   .feedback-form textarea,.feedback-form select{width:100%;background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:8px 10px;color:var(--text);font:inherit;outline:none}
@@ -233,6 +233,92 @@
   .feedback-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:14px}
   #feedbackDraft{min-height:155px}
   #feedbackDialog [hidden]{display:none}
+  .feedback-count:not([hidden]){display:inline-grid;place-items:center;margin-left:6px;min-width:17px;height:17px;
+    padding:0 5px;border-radius:20px;background:#d93638;color:white;font:600 11px/1 system-ui;vertical-align:middle}
+  .navitem .feedback-count:not([hidden]){margin-left:0;min-width:7px;width:7px;height:7px;padding:0;font-size:0}
+  .feedback-progress:not([hidden]){display:inline-flex;align-items:center;vertical-align:middle;gap:4px;
+    margin-left:6px;font-weight:600;line-height:1.35;color:var(--green);font-size:11px;font-style:normal}
+  .feedback-progress:before,.ticket-new:before{content:"";display:inline-block;width:7px;height:7px;
+    border-radius:50%;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 11%,transparent)}
+  .navitem .feedback-progress:not([hidden]){margin-left:0}
+  #feedbackTabs{margin-bottom:14px}
+  #feedbackTabs button{min-height:34px}
+  .ticket-toolbar,.ticket-meta,.ticket-heading{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .ticket-toolbar{margin:14px 0 10px;min-height:30px}
+  #feedbackScope{max-width:140px;font-size:12px;height:30px;min-height:30px}
+  #feedbackJumpUnread{color:var(--accent);background:var(--accentS);border-color:transparent}
+  #feedbackTickets{display:grid;gap:9px;max-height:52dvh;overflow:auto;padding:3px}
+  #feedbackTickets .ticket-row{display:grid;gap:7px;text-align:left;white-space:normal;width:100%;border:1px solid var(--line);
+    padding:14px 16px;border-radius:16px;background:var(--panel);color:var(--text);box-shadow:none;min-width:0}
+  #feedbackTickets .ticket-row:hover{background:var(--accentS);border-color:var(--accent)}
+  .ticket-heading strong{font-size:14px;line-height:1.55;flex:1;min-width:110px;overflow-wrap:anywhere}
+  .ticket-meta{color:var(--muted);font-size:12px;gap:4px 13px}
+  .ticket-meta time{white-space:nowrap}
+  .ticket-state{font-size:12px;padding:2px 10px;border-radius:18px;color:var(--muted);background:var(--panel2);font-weight:550}
+  .ticket-state[data-state=open]{color:var(--amber)}
+  .ticket-state[data-state=in_progress]{color:var(--accent)}
+  .ticket-state[data-state=fixed]{color:var(--green)}
+  .ticket-state:not([data-state=closed]){background:color-mix(in srgb,currentColor 10%,transparent)}
+  .ticket-new,.ticket-receipt{display:inline-flex;align-items:center;gap:5px;font-size:12px;line-height:1.45}
+  .ticket-receipt{color:var(--muted)}
+  .ticket-receipt svg,.ticket-step svg{width:15px;height:15px;flex:none}
+  .ticket-receipt.seen,.ticket-message .ticket-meta .reply-new{color:var(--accent)}
+  .ticket-new{color:var(--green);font-weight:550}
+  .ticket-flow{display:flex;align-items:center;gap:12px;padding:11px 14px;margin-top:6px;
+    border-radius:14px;background:color-mix(in srgb,var(--panel2) 75%,transparent)}
+  .ticket-step{display:grid;grid-template-columns:auto 1fr;gap:3px 6px;align-items:center;font-weight:550;font-size:13px}
+  .ticket-step time{grid-column:2;font-size:11.5px;font-weight:400;color:var(--muted)}
+  .ticket-step svg{color:var(--accent)}
+  .ticket-step[data-state=fixed],.ticket-step[data-state=fixed] svg{color:var(--green)}
+  .ticket-step[data-state=open],.ticket-step[data-state=open] svg{color:var(--amber)}
+  .ticket-step.waiting,.ticket-step.waiting svg{color:var(--muted)}
+  .ticket-flow .rail{flex:1;height:1px;background:var(--line2);min-width:7px}
+  #feedbackTicketTitle .ticket-heading strong{font-size:15px}
+  #feedbackThread .ticket-message.fresh{box-shadow:inset 3px 0 0 var(--accent)}
+  #feedbackThread .ticket-message .ticket-meta{gap:4px 10px}
+  #feedbackThread .ticket-message .reply-new{font-size:11px;font-weight:600}
+  #feedbackReplyForm .ticket-compose{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  #feedbackConfirmFix{color:var(--accent);font-size:12px;min-height:24px;padding:2px 10px}
+  #feedbackMine :is(.sub,.ticket-meta){color:var(--muted)}
+  #feedbackMine .ticket-note{margin:11px 3px 0;line-height:1.65}
+  #feedbackTicketTitle{display:grid;gap:4px;padding:0 2px 10px}
+  #feedbackThread{max-height:clamp(165px,calc(90dvh - 486px),390px);overflow-y:auto;overscroll-behavior:contain;
+    border-block:1px solid var(--line);padding:14px 3px;display:grid;gap:14px}
+  .ticket-message{padding:11px 14px;border-radius:14px;background:var(--panel2);width:fit-content;max-width:94%;min-width:0}
+  .ticket-message.original{background:none;padding:0;width:100%;max-width:100%}
+  .ticket-message.user{justify-self:end}
+  .ticket-message.admin{background:var(--accentS)}
+  .ticket-message.admin b{color:var(--accent)}
+  .ticket-message p{font-size:13.5px;margin:5px 0 0;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+  .ticket-message [data-author-id]{display:block;height:1px}
+  #feedbackReplyForm{margin-top:12px;gap:8px}
+  #feedbackReplyForm .feedback-actions{margin:0;justify-content:space-between}
+  #feedbackReplyForm .chk{display:flex;align-items:center;gap:6px}
+  #feedbackMine :is([role=status],#feedbackTickets):empty{display:none}
+  #feedbackMine .ticket-error{color:var(--red)}
+  #feedbackReply{min-height:64px;max-height:25dvh;font-size:13.5px}
+  #feedbackDialog :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  #feedbackDialog textarea:focus-visible,#feedbackDialog input:focus-visible{outline-offset:0}
+  @media(max-width:610px),(max-height:745px){
+    #feedbackDialog{padding:15px;max-height:95dvh}
+    #feedbackDialog .ticket-flow{gap:6px;padding:9px}
+    #feedbackDialog .ticket-step{font-size:12px;gap:2px 4px}
+    #feedbackDialog .ticket-step time{font-size:11px;grid-column:1/-1}
+    #feedbackDialog .ticket-toolbar{margin:9px 0;gap:6px}
+    #feedbackThread{max-height:clamp(150px,calc(95dvh - 419px),310px)}
+    #feedbackReply{min-height:50px}
+    #feedbackTabs{margin-bottom:8px}
+  }
+  @media(max-width:475px){
+    #feedbackDialog .ticket-step{grid-template-columns:auto;font-size:11.5px}
+    #feedbackDialog .ticket-step svg{display:none}
+    #feedbackDialog .ticket-flow{gap:4px}
+    #feedbackDialog .ticket-step time{font-size:10px}
+    #feedbackDialog .ticket-flow .rail{min-width:3px}
+    #feedbackDialog .ticket-toolbar .spacer{display:none}
+    #feedbackRefresh{margin-left:auto}
+    #feedbackDialog .ticket-toolbar:has(#feedbackBack:not([hidden])) #feedbackCount{display:none}
+  }
   #toast{position:fixed;top:calc(var(--bar) - 10px);right:clamp(18px,5.6vw,90px);padding:6px 15px;line-height:18px;
     display:flex;align-items:center;gap:9px;font-size:13px;font-weight:550;overflow-wrap:anywhere;
     opacity:0;pointer-events:none;z-index:60;transform-origin:90% 0;max-width:min(420px,90vw);
@@ -1344,7 +1430,7 @@
               <div class="sub" id="backupStatus" role="status" style="margin-top:8px"></div>
               <details class="card-actions">
                 <summary>备份和迁移账号数据</summary>
-                <p class="sub">先结束任务并关闭面板和定时守护，再完整复制数据目录。Windows 和 Linux 默认是程序目录下的 <b>data/</b>，自定义路径见「关于 → 诊断反馈」中的数据目录。</p>
+                <p class="sub">先结束任务并关闭面板和定时守护，再备份数据目录。请排除私密反馈回执目录 <b>.feedback-*</b>。Windows 和 Linux 默认是程序目录下的 <b>data/</b>，自定义路径见「关于 → 诊断反馈」中的数据目录。</p>
                 <p class="sub">Docker 请先停止 Rewards 容器，再备份 Compose 的 <b>rewards-data</b> 数据卷。迁移时把备份恢复到新容器挂载到 <b>/opt/rewards/data</b> 的卷，启动后检查登录状态和定时计划。</p>
                 <p class="sub">完整备份含凭据文件 <b>.env</b>、<b>accounts.json</b> 和 <b>sessions/</b> 登录会话，请妥善保存。更换设备后，微软可能要求重新登录。</p>
               </details>
@@ -1407,7 +1493,7 @@
               <button data-quick="network"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span><b>网络检查</b><small>连接测试与直连设置</small></span></button>
               <button data-quick="logs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 8h6m-6 4h6m-6 4h3"/></svg><span><b>完整日志</b><small>查看任务与启动记录</small></span></button>
               <button data-quick="support"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span><b>诊断报告</b><small>预览并保存脱敏报告</small></span></button>
-              <button data-quick="feedback"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2zM8 10h8m-8 4h4"/></svg><span><b>提交反馈</b><small>描述问题并附上诊断摘要</small></span></button>
+              <button data-quick="feedback"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2zM8 10h8m-8 4h4"/></svg><span><b>反馈中心<i class="feedback-count" hidden></i></b><small>提交反馈、查看回复与进度</small></span></button>
             </div>
           </div>
         </div>
@@ -1432,7 +1518,7 @@
           <div class="card" id="advancedTroubleshooting">
             <h2 tabindex="-1">诊断与反馈</h2>
             <div class="inline card-actions">
-              <button class="primary" id="openFeedback">提交反馈</button>
+              <button class="primary" id="openFeedback">反馈中心<i class="feedback-count" id="feedbackInboxBadge" hidden></i></button>
               <button class="ghost" id="selfRun">重新自检</button>
               <button class="ghost" id="allTroubleshootingLogs">查看完整日志</button>
               <button class="ghost" id="previewDiagnostics">预览诊断报告</button>
@@ -1823,12 +1909,17 @@
 </dialog>
 <dialog class="run-dialog" id="feedbackDialog" aria-labelledby="feedbackTitle">
   <div class="run-dialog-head">
-    <h2 id="feedbackTitle">提交问题反馈</h2>
+    <h2 id="feedbackTitle">反馈中心</h2>
     <form method="dialog"><button class="ghost sm" autofocus>关闭</button></form>
   </div>
+  <div class="seg" id="feedbackTabs" role="tablist" aria-label="反馈中心">
+    <button id="feedbackSubmitTab" class="on" type="button" role="tab" aria-selected="true" aria-controls="feedbackSubmit">提交反馈</button>
+    <button id="feedbackMineTab" type="button" role="tab" aria-selected="false" aria-controls="feedbackMine" tabindex="-1">我的反馈<i class="feedback-count" id="feedbackTabBadge" hidden></i></button>
+  </div>
+  <section id="feedbackSubmit" role="tabpanel" aria-labelledby="feedbackSubmitTab">
   <details class="sub">
     <summary>怎样反馈更有效？</summary>
-    <p>写清楚发生了什么、怎么复现、原本期待什么。从运行记录的「排查问题」进入时，会带入本次运行编号。分享前请检查正文和截图，删除账号、路径和凭据。</p>
+    <p>写清楚发生了什么、怎么复现、原本期待什么。从运行记录的「排查问题」进入时，会带入本次运行编号。分享前请检查正文和日志，删除账号、路径和凭据。</p>
   </details>
   <form class="feedback-form card-actions" id="feedbackForm">
     <label>问题类型
@@ -1862,6 +1953,8 @@
       <button class="primary" id="hubSend" disabled>提交到反馈中心</button>
     </div>
     <p class="sub" role="status" id="hubResult"></p>
+    <button class="ghost sm" id="feedbackViewSent" hidden>查看这条反馈</button>
+    <button class="ghost sm" id="feedbackNew" hidden>再提交一条</button>
     <button class="ghost sm" id="checkFeedbackLinks" hidden>重新检查正文并生成草稿链接</button>
     <p class="sub" id="feedbackHandoff" role="status"></p>
     <div class="feedback-actions">
@@ -1871,6 +1964,40 @@
       <a class="button-link" id="openFeedbackIssue" target="_blank" rel="noopener noreferrer">打开 GitHub Issue ↗</a>
     </div>
   </div>
+  </section>
+  <section id="feedbackMine" role="tabpanel" aria-labelledby="feedbackMineTab" hidden>
+    <div class="ticket-toolbar">
+      <button class="ghost sm" id="feedbackBack" hidden>返回列表</button>
+      <select class="fin" id="feedbackScope" aria-label="反馈归属" hidden>
+        <option value="current">当前账号</option><option value="local">本机历史</option>
+      </select>
+      <span class="sub" id="feedbackCount"></span>
+      <span class="spacer"></span>
+      <button class="ghost sm" id="feedbackJumpUnread" hidden>定位未读</button>
+      <button class="ghost sm" id="feedbackRefresh">刷新</button>
+    </div>
+    <p class="sub" id="feedbackSyncStatus" role="status"></p>
+    <div id="feedbackList">
+      <div id="feedbackTickets"></div>
+      <p class="sub ticket-note" id="feedbackHistoryNote">仅显示本机已保存查询凭证的反馈，无法仅凭回执码找回旧记录。</p>
+    </div>
+    <div id="feedbackDetail" hidden>
+      <div id="feedbackTicketTitle"></div>
+      <div id="feedbackThread" tabindex="0" aria-label="反馈对话"></div>
+      <form id="feedbackReplyForm" class="feedback-form">
+        <div class="ticket-compose">
+          <label for="feedbackReply" id="feedbackReplyLabel">补充说明或反馈复测结果</label>
+          <button type="button" class="ghost sm" id="feedbackConfirmFix" hidden>填入「已解决」</button>
+        </div>
+        <textarea id="feedbackReply" maxlength="2000" rows="2" placeholder="补充问题细节或回复作者，最多 2000 字" required></textarea>
+        <div class="feedback-actions">
+          <label class="chk"><input type="checkbox" id="feedbackReplyConsent">已检查内容，同意发送追评</label>
+          <button class="primary" id="feedbackReplySend" disabled>发送追评</button>
+        </div>
+        <p class="sub" id="feedbackReplyStatus" role="status"></p>
+      </form>
+    </div>
+  </section>
 </dialog>
 <dialog class="run-dialog" id="schedulePauseDialog" aria-labelledby="schedulePauseTitle">
   <div class="run-dialog-head">
@@ -4068,7 +4195,7 @@ function renderUpdateTransfer(){
       ? '已创建升级恢复点。需要回退时，退出程序后运行 Restore-Previous.exe。'
       : '尚未创建恢复点，暂不能一键更新。'+(updateTransfer.rollbackError?'原因：'+updateTransfer.rollbackError+'。':'')+
         (button.hidden || !sameVersion?'请先点「检查更新」，再尝试创建恢复点。':'请点「重新创建恢复点」。')+
-        '若要手动更新，请先备份程序和 data 目录。';
+        '若要手动更新，请先备份程序和 data 目录，排除私密回执目录 .feedback-*。';
   }else if(installing){
     status.textContent='正在退出面板并安装更新。完成后会自动打开新版。';
   }else if(failed){
@@ -4248,6 +4375,498 @@ $('saveDiagnostics').onclick=()=>{
 const FEEDBACK_ISSUE_URL='https://github.com/Shmi11y/Rewards-Panel/issues/new';
 let feedbackRequest=0;
 let feedbackEmail='';
+// Echo receipts stay in the Python service. This view keeps drafts in memory
+// only, and never marks a reply read during list refresh or prefetch.
+const feedbackInbox=(()=>{
+  const dialog=$('feedbackDialog'), mine=$('feedbackMine'), thread=$('feedbackThread');
+  const reply=$('feedbackReply'), consent=$('feedbackReplyConsent'), send=$('feedbackReplySend');
+  const drafts=new Map(), uncertain=new Map(), sending=new Set();
+  const labels={open:'待处理',in_progress:'正在处理',fixed:'已修复',closed:'已关闭'};
+  const scope=$('feedbackScope'), jump=$('feedbackJumpUnread'), confirmFix=$('feedbackConfirmFix');
+  const scoped=body=>scope.value==='local'?{...body,scope:'local'}:body;
+  const tabs=[$('feedbackSubmitTab'),$('feedbackMineTab')];
+  const entries=document.querySelectorAll('header [data-nav="about"],[data-about="support"]');
+  for(const entry of entries){
+    const dot=document.createElement('i');
+    dot.className='feedback-count'; dot.hidden=true;
+    entry.append(dot);
+  }
+  const badges=document.querySelectorAll('.feedback-count');
+  const progressBadges=[...badges].map(badge=>{
+    const dot=document.createElement('i');
+    dot.className='feedback-progress'; dot.hidden=true;
+    if(badge.id) dot.id=badge.id.replace('Badge','Progress');
+    badge.after(dot);
+    return dot;
+  });
+  let rows=[], selected='', detail=null, generation=0, lastListSync=0, offset=0;
+  let syncing=false, reading=false, dwell=0, retryAt=0;
+  let account='', hasLocal=false, started=false, progressTimer=0, checkingProgress=false;
+  // Serialize reads, replies and refreshes even across a quick tab switch.
+  let queue=Promise.resolve();
+  function enqueue(task){
+    queue=queue.then(task,task);
+    return queue;
+  }
+  const active=()=>!document.hidden && document.hasFocus();
+  const viewing=()=>dialog.open && !mine.hidden;
+  const time=value=>value?new Date(value).toLocaleString('zh-CN',{
+    year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false
+  }):'—';
+  function note(id,text='',error=false){
+    $(id).textContent=text;
+    $(id).classList.toggle('ticket-error',error);
+  }
+  const glyph=path=>'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>';
+  const icons={
+    sent:glyph('M3 10l4.5 4.5L17 5'),seen:glyph('M1 10l4 4L14 5M9 12l2 2 8-9'),
+    waiting:glyph('M10 6v4l3 2M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0'),
+    fixed:glyph('M6 10l3 3 5-6M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0'),
+    in_progress:glyph('M10 2a8 8 0 1 1-8 8M3 6l.8-1M6 3l1-.4M10 6v4l3 2'),
+    closed:glyph('M6 10h8M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0')
+  };
+  const hasRead=item=>Number.isSafeInteger(item.authorReadAt) && item.authorReadAt>0;
+  const waiting=item=>item.authorReadAt===null && item.status==='open';
+  const receipt=(seen,text)=>'<span class="ticket-receipt'+(seen?' seen':'')+'">'+
+    (seen?icons.seen:icons.waiting)+esc(text)+'</span>';
+  function flow(item){
+    const stage=(icon,text,stamp,style='',state='')=>'<span class="ticket-step '+style+'" data-state="'+state+'">'+
+      icon+esc(text)+'<time title="'+esc(time(stamp))+'">'+(stamp?(state?'更新 ':'')+esc(time(stamp).slice(5)):'')+'</time></span>';
+    const steps=[stage(icons.sent,'已提交',item.createdAt)];
+    if(hasRead(item)) steps.push(stage(icons.seen,'作者已读',item.authorReadAt));
+    else if(waiting(item)) steps.push(stage(icons.waiting,'等待作者查看',null,'waiting'));
+    steps.push(stage(icons[item.status]||icons.waiting,labels[item.status],item.updatedAt,'',item.status));
+    return '<div class="ticket-flow" aria-label="提交、作者查看和当前状态的更新时间">'+steps.join('<i class="rail"></i>')+'</div>';
+  }
+  function heading(item,expanded=false){
+    const unread=item.unreadCount>0?'<i class="feedback-count" aria-label="'+Number(item.unreadCount)+' 条未读">'+Number(item.unreadCount)+'</i>':'';
+    const update=item.progressUnread?'<span class="ticket-new">新进展</span>':'';
+    const state='<span class="ticket-state" data-state="'+esc(item.status)+'">'+esc(labels[item.status])+'</span>';
+    const read=hasRead(item)?receipt(true,'作者已读 '+time(item.authorReadAt)):waiting(item)?receipt(false,'等待作者查看'):'';
+    const title='<div class="ticket-heading"><strong>'+esc(item.summary)+'</strong>'+update+
+      (expanded?'':unread+state)+'</div>';
+    const meta='<div class="ticket-meta"><span>'+esc(item.type||'其他')+'</span><span>'+esc(item.code)+'</span>';
+    if(expanded) return title+meta+'</div>'+flow(item);
+    return title+meta+read+'</div><div class="ticket-meta"><time>提交 '+esc(time(item.createdAt))+
+      '</time><time>更新 '+esc(time(item.updatedAt))+'</time></div>';
+  }
+  function renderList(){
+    rows.sort((a,b)=>b.updatedAt-a.updatedAt);
+    const count=rows.reduce((n,row)=>n+row.unreadCount,0);
+    badges.forEach(badge=>{
+      badge.hidden=!count;
+      badge.textContent=count>99?'99+':String(count);
+      badge.setAttribute('aria-label',count+' 条未读回复');
+    });
+    const fixed=rows.filter(row=>row.progressUnread).length;
+    progressBadges.forEach(dot=>{
+      dot.hidden=!fixed;
+      dot.title=fixed+' 条反馈已修复';
+      dot.setAttribute('aria-label',dot.title);
+    });
+    scope.hidden=!hasLocal || !!selected;
+    $('feedbackHistoryNote').textContent=(scope.value==='local'?'这里是未关联账号的本机历史。':account?'反馈按当前账号保存。':'反馈保存在本机。')+
+      '旧版仅有回执码的反馈无法凭编号找回。';
+    $('feedbackCount').textContent=selected?'反馈详情':rows.length+' 条反馈'+(count?' · '+count+' 条未读':'')+
+      (fixed?' · '+fixed+' 条新进展':'');
+    if(selected){
+      const ticket=rows.find(row=>row.code===selected);
+      if(ticket){
+        const title=$('feedbackTicketTitle'), html=heading(ticket,true);
+        if(title.innerHTML!==html) title.innerHTML=html;
+        scheduleProgress();
+      }
+    }else if(viewing()){
+      const target=$('feedbackTickets');
+      const html=rows.map(row=>'<button type="button" class="ticket-row" data-ticket="'+esc(row.code)+'">'+heading(row)+'</button>').join('');
+      const content=html||'<div class="empty">暂无反馈。提交后可在这里查看进度和回复。</div>';
+      if(target.innerHTML!==content){
+        const focus=document.activeElement?.dataset.ticket;
+        const position=target.scrollTop;
+        target.innerHTML=content;
+        target.scrollTop=position;
+        if(focus) [...target.children].find(el=>el.dataset.ticket===focus)?.focus({preventScroll:true});
+      }
+    }
+  }
+  function merge(ticket){
+    const {description,...item}=ticket;
+    const old=rows.find(row=>row.code===item.code);
+    if(!old) rows.push(item);
+    else if(item.lastSeen>=old.lastSeen && item.updatedAt>=old.updatedAt) Object.assign(old,item);
+    renderList();
+  }
+  function updateComposer(){
+    const busy=sending.has(selected);
+    reply.disabled=consent.disabled=busy || !detail;
+    confirmFix.hidden=detail?.ticket.status!=='fixed' || !!reply.value || busy;
+    send.disabled=reply.disabled || !reply.value.trim() || !consent.checked || uncertain.has(selected);
+    send.textContent=busy?'发送中…':'发送追评';
+  }
+  // Progress belongs to this local receipt. It is independent of Echo's
+  // author-message cursor, even when a reply and a fix arrive together.
+  function visibleProgress(){
+    if(!selected || !active() || !viewing() || checkingProgress) return 0;
+    const item=rows.find(row=>row.code===selected);
+    const el=$('feedbackTicketTitle').querySelector('.ticket-step[data-state=fixed]');
+    if(!item?.progressUnread || !el) return 0;
+    const box=el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2))?item.progressId:0;
+  }
+  function scheduleProgress(){
+    clearTimeout(progressTimer);
+    const progressId=visibleProgress(), code=selected;
+    if(!progressId) return;
+    progressTimer=setTimeout(()=>enqueue(async()=>{
+      if(selected!==code || visibleProgress()!==progressId) return;
+      checkingProgress=true;
+      try{
+        const result=await post('/api/feedback/progress',scoped({code,progressId}),AbortSignal.timeout(6000));
+        if(result.ok && selected===code) merge(result.ticket);
+      }catch{
+        // Keep the progress badge. The next foreground check will retry it.
+      }finally{checkingProgress=false;}
+    }),700);
+  }
+  function highlightUnread(){
+    let count=0;
+    for(const marker of thread.querySelectorAll('[data-author-id]')){
+      const fresh=Number(marker.dataset.authorId)>detail.lastSeen;
+      const article=marker.parentElement;
+      article.classList.toggle('fresh',fresh);
+      article.querySelector('.reply-new').hidden=!fresh;
+      if(fresh) count++;
+    }
+    jump.hidden=!count;
+    jump.textContent='定位未读 · '+count;
+  }
+  jump.onclick=()=>{
+    const target=thread.querySelector('.ticket-message.fresh');
+    if(target) target.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  };
+  confirmFix.onclick=()=>{
+    if(!reply.value && !reply.disabled){
+      reply.value='已复测，问题已解决，谢谢！';
+      reply.dispatchEvent(new Event('input'));
+      reply.focus();
+    }
+  };
+  function renderThread(data){
+    const first=!detail;
+    const position=thread.scrollTop;
+    const changed=first || detail.ticket.description!==data.ticket.description ||
+      detail.authorLastSeen!==data.authorLastSeen ||
+      JSON.stringify(detail.messages)!==JSON.stringify(data.messages);
+    detail=data;
+    const ticket=data.ticket, code=ticket.code;
+    $('feedbackReplyLabel').textContent=['closed','fixed'].includes(ticket.status)
+      ? '发送追评会重新打开这条反馈' : '补充说明或反馈复测结果';
+    if(changed){
+      observer.disconnect();
+      const message=(kind,name,stamp,text,id)=>'<article class="ticket-message '+kind+'">'+
+        '<div class="ticket-meta"><b>'+name+'</b><time>'+esc(time(stamp))+'</time>'+
+        (kind==='admin'?'<span class="reply-new" hidden>新回复</span>':
+          kind==='user' && Number.isSafeInteger(data.authorLastSeen)
+            ?receipt(id<=data.authorLastSeen,id<=data.authorLastSeen?'追评已读':'追评待阅'):'')+
+        '</div><p>'+esc(text)+'</p>'+
+        (kind==='admin'?'<span aria-hidden="true" data-author-id="'+Number(id)+'"></span>':'')+'</article>';
+      thread.innerHTML=message('original','我的反馈',ticket.createdAt,ticket.description)+
+        data.messages.map(m=>message(m.author==='admin'?'admin':'user',m.author==='admin'?'作者回复':'我的追评',
+          m.created_at,m.body,m.id)).join('');
+      thread.querySelectorAll('[data-author-id]').forEach(marker=>observer.observe(marker));
+    }
+    highlightUnread();
+    thread.scrollTop=first?0:position;
+    if(uncertain.has(code)){
+      const {last,text}=uncertain.get(code);
+      const found=data.messages.some(m=>m.id>last && m.author==='user' && m.body===text);
+      uncertain.delete(code);
+      if(found && reply.value.trim()===text){ reply.value=''; drafts.delete(code); }
+      note('feedbackReplyStatus',found?'已确认追评送达。':'对话已刷新，请核对后再决定是否重新发送。');
+    }
+    updateComposer();
+    scheduleRead();
+  }
+  // The marker is at the end of each author message. Verify foreground,
+  // clipping, and occlusion again after a short dwell before reporting its ID.
+  const displayed=new Set();
+  function visibleAuthors(){
+    if(!viewing() || !active() || !detail || reading || Date.now()<retryAt) return [];
+    const bounds=thread.getBoundingClientRect();
+    const ids=[];
+    for(const marker of thread.querySelectorAll('[data-author-id]')){
+      const mid=Number(marker.dataset.authorId);
+      if(mid<=detail.lastSeen) continue;
+      const rect=marker.getBoundingClientRect();
+      if(!rect.width || !rect.height || rect.top-16<Math.max(0,bounds.top) ||
+         rect.bottom>Math.min(innerHeight,bounds.bottom) || getComputedStyle(marker).visibility!=='visible') continue;
+      const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top-10);
+      if(marker.parentElement.contains(hit)) ids.push(mid);
+    }
+    return ids;
+  }
+  function scheduleRead(){
+    clearTimeout(dwell);
+    const visible=visibleAuthors(), code=selected, version=generation;
+    if(!visible.length) return;
+    dwell=setTimeout(()=>enqueue(async()=>{
+      if(selected!==code || version!==generation) return;
+      const stillVisible=visibleAuthors().filter(id=>visible.includes(id));
+      if(!stillVisible.length) return;
+      stillVisible.forEach(id=>displayed.add(id));
+      // Echo uses a single cursor. Jumping to the bottom must not acknowledge
+      // an earlier author reply that never entered the viewport.
+      let messageId=0;
+      for(const item of detail.messages){
+        if(item.author!=='admin' || item.id<=detail.lastSeen) continue;
+        if(!displayed.has(item.id)) break;
+        messageId=item.id;
+      }
+      if(!messageId) return;
+      reading=true;
+      try{
+        const result=await post('/api/feedback/read',scoped({code,messageId}),AbortSignal.timeout(14000));
+        if(!result.ok) throw new Error();
+        const item=rows.find(row=>row.code===code);
+        if(item && result.lastSeen>=item.lastSeen){
+          item.lastSeen=result.lastSeen; item.unreadCount=result.unreadCount;
+          if(selected===code && detail){
+            detail.lastSeen=Math.max(result.lastSeen,detail.lastSeen);
+            highlightUnread();
+          }
+          renderList();
+        }
+      }catch{
+        if(selected===code){
+          retryAt=Date.now()+30000;
+          note('feedbackSyncStatus','已读进度暂未同步，稍后会自动重试。');
+        }
+      }finally{reading=false; scheduleRead();}
+    }),500);
+  }
+  const observer=new IntersectionObserver(scheduleRead,{threshold:1});
+  thread.addEventListener('scroll',scheduleRead,{passive:true});
+  dialog.addEventListener('scroll',()=>{scheduleRead();scheduleProgress();},{passive:true});
+
+  // One request at a time per view. A foreground interaction supersedes any
+  // remaining prefetch work, but lets the active request finish safely.
+  function refresh(mode='manual'){
+    const manual=mode==='manual', automatic=mode==='auto';
+    if(automatic && (!active() || syncing || reading || checkingProgress || sending.size)) return;
+    if(manual && $('feedbackRefresh').disabled) return;
+    const version=++generation, code=selected;
+    const current=()=>version===generation;
+    if(viewing() && !automatic) note('feedbackSyncStatus',manual?'正在刷新…':'');
+    const task=async()=>{
+      if(!current()) return;
+      syncing=true;
+      $('feedbackRefresh').disabled=true;
+      let failed=0;
+      try{
+        if(!code){
+          const url='/api/feedback/tickets'+(scope.value==='local'?'?scope=local':'');
+          const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(6000)});
+          const list=await response.json();
+          if(!current()) return;
+          if(!list.ok) throw new Error(list.msg||'无法读取本机回执。');
+          if(scope.value!=='local') hasLocal=!!list.hasLocal;
+          rows=list.tickets;
+          renderList();
+        }
+        if(mode==='local' || !active()) return;
+        if(!code && mode==='open' && Date.now()-lastListSync<2000) return;
+        const ids=code?[code]:rows.map(item=>item.code);
+        // Rotate larger histories. One stale receipt never blocks the rest.
+        const batch=manual || code ? ids : ids.concat(ids).slice(offset,offset+Math.min(6,ids.length));
+        if(!code && ids.length) offset=(offset+batch.length)%ids.length;
+        for(const id of batch){
+          if(!current() || !active()) return;
+          try{
+            const data=await post('/api/feedback/ticket',scoped({code:id}),AbortSignal.timeout(24000));
+            if(!current()) return;
+            if(!data.ok) throw new Error(data.msg||'无法获取这条反馈。');
+            if(data.ticket.code!==id) throw new Error('未能核对反馈，请刷新。');
+            merge({...data.ticket,unreadCount:data.unreadCount,lastSeen:data.lastSeen});
+            if(code && viewing()) renderThread(data);
+          }catch(error){
+            if(code) throw error;
+            failed++;
+          }
+        }
+        if(!code && current() && !failed) lastListSync=Date.now();
+        if(current() && viewing()) note('feedbackSyncStatus',failed?'部分反馈暂时无法同步，保留上次状态。':'',!!failed);
+      }catch(error){
+        if(current() && viewing()) note('feedbackSyncStatus',
+          error.name==='Error'?error.message:'暂时无法连接反馈中心，请稍后刷新。',true);
+      }finally{
+        syncing=false;
+        $('feedbackRefresh').disabled=false;
+        if(current()) planPoll();
+        scheduleRead();
+        scheduleProgress();
+      }
+    };
+    return enqueue(task);
+  }
+  function leave(){
+    ++generation;
+    observer.disconnect(); clearTimeout(dwell); clearTimeout(progressTimer); displayed.clear();
+    selected=''; detail=null; retryAt=0;
+    thread.replaceChildren();
+    $('feedbackTicketTitle').replaceChildren();
+    $('feedbackDetail').hidden=$('feedbackBack').hidden=jump.hidden=true;
+    $('feedbackList').hidden=false;
+    note('feedbackSyncStatus');
+    planPoll();
+  }
+  function tab(history,showList=true){
+    leave();
+    mine.hidden=!history; $('feedbackSubmit').hidden=history;
+    tabs.forEach((button,i)=>{
+      const on=i===Number(history);
+      button.classList.toggle('on',on);
+      button.setAttribute('aria-selected',String(on));
+      button.tabIndex=on?0:-1;
+    });
+    dialog.scrollTop=0;
+    if(history && showList){ renderList(); refresh('open'); }
+  }
+  scope.onchange=()=>{
+    rows=[]; offset=lastListSync=0;
+    tab(true);
+  };
+  function openTicket(code){
+    tab(true,false);
+    selected=code;
+    $('feedbackList').hidden=true;
+    $('feedbackDetail').hidden=$('feedbackBack').hidden=false;
+    reply.value=drafts.get(code)||''; consent.checked=false;
+    note('feedbackReplyStatus');
+    updateComposer();
+    renderList();
+    refresh('open');
+    note('feedbackSyncStatus','正在读取对话…');
+  }
+  tabs[0].onclick=()=>tab(false);
+  tabs[1].onclick=()=>tab(true);
+  $('feedbackTabs').onkeydown=e=>{
+    if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+      e.preventDefault();
+      const button=e.key==='Home'?tabs[0]:e.key==='End'?tabs[1]:tabs[Number(mine.hidden)];
+      button.click(); button.focus();
+    }
+  };
+  $('feedbackTickets').onclick=e=>{
+    const code=e.target.closest('[data-ticket]')?.dataset.ticket;
+    if(code) openTicket(code);
+  };
+  $('feedbackRefresh').onclick=()=>refresh();
+  $('feedbackBack').onclick=()=>tab(true);
+  dialog.addEventListener('close',()=>{
+    leave(); feedbackRequest++;
+    if(scope.value==='local'){
+      scope.value='current'; rows=[]; offset=lastListSync=0;
+      renderList(); refresh('local');
+    }
+  });
+  reply.oninput=()=>{
+    if(reply.value) drafts.set(selected,reply.value); else drafts.delete(selected);
+    consent.checked=false; updateComposer();
+    if(!uncertain.has(selected)) note('feedbackReplyStatus');
+  };
+  consent.onchange=updateComposer;
+  $('feedbackReplyForm').onsubmit=async event=>{
+    event.preventDefault();
+    const code=selected, body=reply.value.trim();
+    if(!code || !detail || !consent.checked || send.disabled || !body) return;
+    const last=detail.messages.at(-1)?.id||0;
+    sending.add(code); updateComposer();
+    note('feedbackReplyStatus','正在发送…');
+    const payload=scoped({code,body,consent:true}), sender=account;
+    let result;
+    try{
+      result=await enqueue(()=>sender===account
+        ?post('/api/feedback/reply',payload,AbortSignal.timeout(15000))
+        :{ok:false,msg:'当前账号已切换，未发送。'});
+    }catch{
+      result={ok:false,uncertain:true,msg:'未能确认追评结果，请先刷新对话。'};
+    }
+    sending.delete(code);
+    if(sender!==account) return;
+    if(result.ok){
+      drafts.delete(code);
+      const row=rows.find(item=>item.code===code);
+      if(row) merge({...row,status:result.status,updatedAt:result.createdAt,progressUnread:false});
+    }else if(result.body) drafts.set(code,result.body);
+    if(result.uncertain) uncertain.set(code,{last,text:body});
+    if(selected!==code) return;
+    reply.value=drafts.get(code)||''; consent.checked=false;
+    updateComposer();
+    if(!result.ok){ note('feedbackReplyStatus',result.msg||'发送失败，请稍后重试。',true); return; }
+    note('feedbackReplyStatus',result.msg||'追评已发送。');
+    await refresh('open');
+    if(selected===code) thread.scrollTop=thread.scrollHeight;
+  };
+  // Schedule from completion, never stack polling intervals or wake a hidden panel.
+  let pollTimer=0, resumeTimer=0;
+  function planPoll(){
+    clearTimeout(pollTimer);
+    if(!started || !active()) return;
+    pollTimer=setTimeout(poll,selected?15000:viewing()?45000:180000);
+  }
+  function poll(){
+    if(!active()) return;
+    if(syncing || reading || checkingProgress || sending.size){
+      clearTimeout(pollTimer);
+      pollTimer=setTimeout(poll,1500);
+      return;
+    }
+    refresh('auto');
+  }
+  function resume(){
+    clearTimeout(pollTimer); clearTimeout(resumeTimer); clearTimeout(dwell); clearTimeout(progressTimer);
+    if(!started || !active()) return;
+    resumeTimer=setTimeout(()=>{
+      if(!active()) return;
+      scheduleRead(); scheduleProgress();
+      poll();
+    },180);
+  }
+  window.addEventListener('focus',resume);
+  window.addEventListener('blur',resume);
+  window.addEventListener('online',resume);
+  document.addEventListener('visibilitychange',resume);
+  return {
+    start(){
+      if(started) return;
+      started=true; poll();
+    },
+    accountChanged(value){
+      const next=(value||'').trim().toLowerCase();
+      if(account===next) return;
+      account=next; hasLocal=false;
+      leave(); scope.value='current'; rows=[];
+      drafts.clear(); uncertain.clear(); reply.value='';
+      offset=lastListSync=0;
+      $('feedbackTickets').replaceChildren();
+      if(dialog.open){ dialog.close(); toast('已切换账号，请重新打开反馈中心'); }
+      renderList();
+      if(started) refresh('open');
+    },
+    reset(){
+      tab(false); $('feedbackViewSent').hidden=$('feedbackNew').hidden=true;
+      if(scope.value==='local'){ scope.value='current'; rows=[]; offset=lastListSync=0; }
+      refresh('open');
+    },
+    sent(code){
+      scope.value='current';
+      lastListSync=0;
+      $('feedbackViewSent').hidden=false;
+      $('feedbackViewSent').onclick=()=>openTicket(code);
+      refresh('local');
+    }
+  };
+})();
 function resetHubConsent(){
   $('hubConsent').checked=false;
   $('hubSend').disabled=true;
@@ -4267,9 +4886,10 @@ function resetFeedbackPreview(){
   $('feedbackPreview').hidden=true;
   $('feedbackStatus').textContent='';
 }
-function openFeedback(runId='',type='任务失败',description=''){
+function openFeedback(runId='',type='任务失败',description='',startNew=false){
   const dialog=$('feedbackDialog');
-  if(dialog.open) return;
+  if(dialog.open && !startNew) return;
+  feedbackInbox.reset();
   for(const el of $('feedbackForm').elements) el.disabled=false;
   $('feedbackForm').reset();
   $('feedbackDraft').readOnly=$('feedbackLog').readOnly=false;
@@ -4288,7 +4908,8 @@ function openFeedback(runId='',type='任务失败',description=''){
   $('feedbackDescription').value=description;
   resetFeedbackPreview();
   $('feedbackDraft').value='';
-  dialog.showModal();
+  if(!dialog.open) dialog.showModal();
+  if(startNew) $('feedbackType').focus();
 }
 function updateFeedbackLinks(){
   $('checkFeedbackLinks').hidden=true;
@@ -4313,6 +4934,7 @@ function updateFeedbackLinks(){
 }
 $('previewDiagnostics').onclick=previewDiagnostics;
 $('openFeedback').onclick=()=>openFeedback();
+$('feedbackNew').onclick=()=>openFeedback('','任务失败','',true);
 $('allTroubleshootingLogs').onclick=()=>nav('logs');
 $('aboutList').onclick=e=>{
   const item=e.target.closest('[data-about]');
@@ -4374,7 +4996,7 @@ $('hubSend').onclick=async()=>{
   const consent=$('hubConsent'), send=$('hubSend'), draft=$('feedbackDraft'), result=$('hubResult');
   if(!consent.checked || consent.disabled || send.disabled) return;
   let submitted=false;
-  const locked=[...$('feedbackForm').elements,consent,$('feedbackDialog').querySelector('form[method=dialog] button')];
+  const locked=[...$('feedbackForm').elements,consent,$('feedbackMineTab'),$('feedbackDialog').querySelector('form[method=dialog] button')];
   const preventClose=event=>event.preventDefault();
   $('feedbackDialog').addEventListener('cancel',preventClose);
   locked.forEach(el=>el.disabled=true);
@@ -4386,10 +5008,14 @@ $('hubSend').onclick=async()=>{
     },AbortSignal.timeout(15000));
     if(response.description){ $('feedbackLog').value=response.runLog||''; draft.value=response.description; updateFeedbackLinks(); }
     submitted=response.ok===true;
-    result.textContent=submitted ? '已提交至 Rewards，请保存回执码 '+response.ticketCode
-      : response.msg || '未能确认提交结果，请保留正文。';
+    if(submitted){
+      result.textContent='反馈已提交 · '+response.ticketCode+'。'+(response.stored
+        ? (response.status==='open'?'待处理，等待作者查看。':'')+'回执已保存，可在「我的反馈」查看进展。'
+        : response.msg||'未保存查询凭证，无法仅凭回执码查询。');
+      if(response.stored) feedbackInbox.sent(response.ticketCode);
+    }else result.textContent=response.msg||'未能确认提交结果，请保留正文。';
   }catch{
-    result.textContent='未能确认提交结果，请保留正文，稍后再试。';
+    result.textContent='未能确认提交结果，请保留正文，先到「我的反馈」刷新核对，避免重复提交。';
   }finally{
     locked.forEach(el=>el.disabled=false);
     $('feedbackDialog').removeEventListener('cancel',preventClose);
@@ -4398,8 +5024,9 @@ $('hubSend').onclick=async()=>{
       for(const el of $('feedbackForm').elements) el.disabled=true;
       draft.readOnly=$('feedbackLog').readOnly=consent.disabled=true;
       send.textContent='已提交';
+      $('feedbackNew').hidden=false;
     }
-    result.scrollIntoView({block:'nearest'});
+    (submitted?$('feedbackNew'):result).scrollIntoView({block:'nearest'});
   }
 };
 $('feedbackForm').onsubmit=async event=>{
@@ -4915,6 +5542,7 @@ async function readPanelStatus(){
       openRunHistory(d.windowRun);
     }
     STATUS=d;
+    feedbackInbox.accountChanged(d.accounts?.active);
     const windows=d.app?.platform==='windows';
     $('systemPreference').hidden=!windows;
     $('windowPreferences').hidden=!desktopMode || !windows;
@@ -5995,6 +6623,7 @@ async function loadPanelPrefs(){
   await tick();
   clearTimeout(pending);
   $('skeleton').hidden=true;
+  feedbackInbox.start();
   setInterval(refreshStatus, 2500);
 })();
 </script>
