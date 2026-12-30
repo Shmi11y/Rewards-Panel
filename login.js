@@ -19,7 +19,7 @@ const ROOT = process.env.REWARDS_APP_ROOT || path.resolve(__dirname);
 const DATA_DIR = process.env.REWARDS_DATA_DIR || path.join(ROOT, 'data');
 const PATCHRIGHT = path.join(ROOT, 'app', 'node_modules', 'patchright');
 const { chromium } = require(PATCHRIGHT);
-const { readDashboard, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead, recordLoginStep } = require('./panel/balance-browser.cjs');
+const { isDashboardAddress, readDashboard, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead, recordLoginStep } = require('./panel/balance-browser.cjs');
 
 const DB_PATH = path.join(DATA_DIR, 'sessions', 'sessions.db');
 
@@ -32,6 +32,8 @@ function arg(name, fallback) {
 const EMAIL = (arg('email', '') || '').trim();
 const PROFILE = arg('profile', path.join(DATA_DIR, 'login-profile'));
 const TIMEOUT_MS = Number(arg('timeout', '900')) * 1000;
+// An explicit CLI timeout remains an absolute limit.
+const INPUT_PAUSE_MS = process.argv.includes('--timeout') ? 0 : 15 * 60 * 1000;
 
 async function closeWithTimeout(resource, timeout = 3000) {
   if (!resource?.close) return;
@@ -146,93 +148,207 @@ async function checkDashboardTab(ctx, trace, allowApi = false) {
     recordLoginStep(trace, 'dashboard', networkError(error), undefined, error);
     return {error:networkError(error)};
   } finally {
-    await closeWithTimeout(tab);
+    if (!await ctx.keepLoginPage(tab)) await closeWithTimeout(tab);
   }
 }
 
 async function hasLoginPrompt(page) {
-  const selector = 'input[type=password]:visible, input[name=loginfmt]:visible, input[autocomplete=one-time-code]:visible, iframe[src*="captcha" i]:visible';
-  return (await page.locator(selector).count().catch(() => 1)) > 0;
+  // Only test for visible controls. Never inspect what the user typed.
+  const selector = 'input[type=email]:visible, input[type=password]:visible, input[name=loginfmt]:visible, ' +
+    'input[autocomplete=one-time-code]:visible, #idTxtBx_SAOTCC_OTC:visible, iframe[src*="captcha" i]:visible';
+  const frames = page.frames?.() || [page];
+  for (const frame of frames) {
+    if (await frame.locator(selector).count().catch(() => 1)) return true;
+  }
+  return false;
 }
 
-async function waitForLogin(page, ctx, deadline, trace = [], fromSignIn = false) {
-  // Keep checking the visible UI between requests, including after the last
-  // network attempt. A slow page should not cause a burst of repeated fetches.
+const loginOrigins = new Set([
+  'https://rewards.bing.com', 'https://login.live.com', 'https://login.microsoftonline.com',
+  'https://account.live.com', 'https://account.microsoft.com', 'https://login.microsoft.com',
+]);
+
+function loginWindows(first, ctx, diagnostic, fromSignIn) {
+  const auxiliary = new WeakSet();
+  // Exclude background checks, unless Microsoft redirects one to an
+  // interactive step. That page then belongs to the user until they finish.
+  const probeContext = {
+    async newPage() {
+      const tab = await ctx.newPage();
+      auxiliary.add(tab);
+      return tab;
+    },
+    async keepLoginPage(tab) {
+      if (!tab || tab.isClosed() || !loginOrigins.has(new URL(tab.url()).origin)) return false;
+      if (!loginOutcome(tab.url()) && !await hasLoginPrompt(tab)) return false;
+      auxiliary.delete(tab);
+      return true;
+    }
+  };
+  // Give a newly opened popup time to navigate away from its initial blank
+  // document. An unrelated new tab must not keep a cancelled login alive.
+  const blankSince = new WeakMap();
+  function pages() {
+    return ctx.pages().filter(page => {
+      if (auxiliary.has(page) || page.isClosed()) return false;
+      return page === first || page.url() === 'about:blank' || loginOrigins.has(new URL(page.url()).origin);
+    });
+  }
+  let sawSignIn = fromSignIn;
+  async function inspect() {
+    const open = pages();
+    diagnostic.openPages = open.length;
+    diagnostic.originalClosed = first.isClosed();
+    diagnostic.inputPending = false;
+    const urls = open.map(p => p.url());
+    let target, loading = false, stalled = 0;
+    for (const [index, page] of open.entries()) {
+      const address = new URL(urls[index]);
+      if (address.href === 'about:blank') {
+        // A popup can host the sign-in form in a frame before its own URL
+        // changes. Never count visible input time as a blank-page timeout.
+        if (await hasLoginPrompt(page)) {
+          blankSince.delete(page);
+          diagnostic.inputPending = true;
+          return {blocked:'unconfirmed'};
+        }
+        if (!blankSince.has(page)) blankSince.set(page, Date.now());
+        if (Date.now() - blankSince.get(page) >= 30000) stalled++;
+        else if (page !== first) loading = true;
+        continue;
+      }
+      blankSince.delete(page);
+      if (!loginOrigins.has(address.origin)) continue;
+      const outcome = loginOutcome(address);
+      if (outcome) sawSignIn = true;
+      if (outcome || await hasLoginPrompt(page)) {
+        diagnostic.inputPending = true;
+        return {blocked:outcome === 'verification' ? 'verification' : 'unconfirmed'};
+      }
+      const landed = sawSignIn && address.origin === 'https://account.microsoft.com' && address.pathname === '/';
+      // Prefer a page capable of showing the membership card over e.g.
+      // a newly opened /earn tab. Still check every tab for prompts.
+      if (isDashboardAddress(address) ||
+          (address.origin === 'https://rewards.bing.com' && (!target || !isDashboardAddress(target.address))) ||
+          (landed && !target)) {
+        target = {page, address, landed};
+      }
+    }
+    // Locator checks yield to the browser. Recheck the set before accepting
+    // anything, especially after the final state snapshot.
+    const current = pages();
+    if (loading || current.length !== open.length || current.some((p,i) => p !== open[i] || p.url() !== urls[i])) return {};
+    if (stalled && stalled === open.length) return {loadTimeout:true};
+    return target || {};
+  }
+  return {inspect, probeContext};
+}
+
+async function waitForLogin(first, ctx, deadline, trace = [], fromSignIn = false, options = {}) {
+  const {diagnostic = {}, capture = false, pauseMs = 0} = options;
+  const {inspect, probeContext} = loginWindows(first, ctx, diagnostic, fromSignIn);
+  const disconnected = () => ctx.browser?.()?.isConnected() === false;
   const gaps = [3000, 5000, 8000, 12000, 12000];
-  let attempts = 0, nextRequest = 0, lastUrl, reason = 'unconfirmed';
+  const hardDeadline = deadline + pauseMs;
+  let attempts = 0, nextRequest = 0, lastPage, lastUrl, reason = 'unconfirmed';
   let triedDashboard = false, triedBing = false;
-  while (!page.isClosed() && Date.now() < deadline) {
-    await delay(Math.min(2000, deadline - Date.now()));
-    if (page.isClosed() || Date.now() >= deadline) break;
-    const address = new URL(page.url());
+  const finish = endReason => {
+    diagnostic.endReason = endReason;
+    return {error:reason};
+  };
+  while (Date.now() < deadline) {
+    const before = Date.now();
+    await delay(Math.min(2000, deadline - before));
+    const {page, address, landed, blocked, loadTimeout} = await inspect();
+    if (disconnected()) return finish('browser_disconnected');
+    if (!diagnostic.openPages) return finish('pages_closed');
+    if (loadTimeout) return finish('page_load_timeout');
+    if (blocked) {
+      // A form or a verification step pauses the normal wait, with a hard
+      // upper bound even when someone leaves the browser unattended.
+      deadline = Math.min(hardDeadline, deadline + Date.now() - before);
+      reason = blocked;
+      lastPage = null;
+      continue;
+    }
+    if (!page || Date.now() >= deadline) continue;
     const samePage = () => !page.isClosed() && page.url() === address.href;
-    if (address.href !== lastUrl) {
+    if (!samePage()) continue;
+    if (page !== lastPage || address.href !== lastUrl) {
+      lastPage = page;
       lastUrl = address.href;
       attempts = nextRequest = 0;
       reason = 'unconfirmed';
     }
-    const outcome = loginOutcome(address);
-    if (outcome === 'verification') reason = 'verification';
-    // A standalone Microsoft sign-in may finish on the account home page
-    // instead of redirecting to Rewards. Never treat that redirect as success.
-    const landed = fromSignIn && address.origin === 'https://account.microsoft.com' && address.pathname === '/';
-    if ((!landed && address.origin !== 'https://rewards.bing.com') || outcome) continue;
-    if (await hasLoginPrompt(page) || !samePage()) {
-      reason = 'unconfirmed';
-      attempts = nextRequest = 0;
-      continue;
+    // The original page can disappear, or a new prompt can open while a
+    // request is in flight. Discard stale results before deciding or saving.
+    const current = async () => samePage() && (await inspect()).page === page && samePage();
+    let cookies;
+    try {
+      cookies = await ctx.cookies();
+    } catch (error) {
+      if (!samePage() || disconnected()) continue;
+      throw error;
     }
-    const cookies = await ctx.cookies();
     const hint = cookies.some(c => /ESTSAUTH|ESTSAUTHPERSISTENT|__Host-MSAAUTH|RPSSecAuth/i.test(c.name));
     if (!samePage() || !hint) continue;
+
+    let result;
     if (landed) {
-      // A direct Microsoft sign-in may still be propagating. Retry a broken
-      // connection only once; don't idle here for the entire login timeout.
-      if (Date.now() < nextRequest) continue;
-      const result = await checkDashboardTab(ctx, trace, true);
-      if (await hasLoginPrompt(page) || !samePage()) continue;
-      if (!['network', 'timeout'].includes(result.error) || attempts > 0) return result;
+      // A Microsoft account redirect is not proof. Only the Rewards
+      // dashboard may confirm it. Don't close the window on a failed probe.
+      if (attempts >= 2 || Date.now() < nextRequest) continue;
+      result = await checkDashboardTab(probeContext, trace, true);
+    } else {
+      const card = await readDashboard(page);
+      if (!samePage()) continue;
+      if (card) {
+        result = {...card, dashboardLogin:true};
+      } else {
+        // Exhausting the request budget stops requests, not the interaction.
+        // A card may still render or a new login window may open later.
+        if (attempts >= gaps.length || Date.now() < nextRequest) continue;
+        result = await probeRewards(page, 8000, false, trace);
+        if (!await current()) continue;
+        if (transient(result.error)) {
+          const rendered = await readDashboard(page);
+          if (!samePage()) continue;
+          if (rendered) result = {...rendered, dashboardLogin:true};
+        }
+        const connectionFailed = ['network', 'timeout'].includes(result.error);
+        if (attempts >= 1 && (connectionFailed || result.unreadable)) {
+          let alternate;
+          if (!triedDashboard && !/^\/dashboard\/?$/i.test(address.pathname)) {
+            triedDashboard = true;
+            alternate = await checkDashboardTab(probeContext, trace);
+          } else if (connectionFailed && !triedBing) {
+            triedBing = true;
+            alternate = await probeBingLogin(probeContext, trace);
+          }
+          if (alternate && !transient(alternate.error)) result = alternate;
+        }
+      }
+    }
+    if (!await current()) continue;
+    if (result.error) {
       reason = result.error;
+      if (!transient(reason)) return finish('confirmation_failed');
+      nextRequest = Date.now() + (landed ? 5000 : gaps[attempts]);
       attempts++;
-      nextRequest = Date.now() + 5000;
       continue;
     }
-    const card = await readDashboard(page);
-    if (!samePage()) continue;
-    // A cookie, a redirect or a successful HTTP status alone is never proof.
-    if (card) return {...card, dashboardLogin:true};
-    if (Date.now() < nextRequest) continue;
-    if (attempts >= gaps.length) break;
-
-    let result = await probeRewards(page, 8000, false, trace);
-    if (!samePage()) continue;
-    if (transient(result.error)) {
-      const rendered = await readDashboard(page);
-      if (!samePage()) continue;
-      if (rendered) return {...rendered, dashboardLogin:true};
+    if (!capture) return result;
+    let state;
+    try {
+      state = await ctx.storageState();
+    } catch (error) {
+      if (!samePage() || disconnected()) continue;
+      throw error;
     }
-    const connectionFailed = ['network', 'timeout'].includes(result.error);
-    if (attempts >= 1 && (connectionFailed || result.unreadable)) {
-      let alternate;
-      if (!triedDashboard && !/^\/dashboard\/?$/i.test(address.pathname)) {
-        triedDashboard = true;
-        alternate = await checkDashboardTab(ctx, trace);
-      } else if (connectionFailed && !triedBing) {
-        triedBing = true;
-        alternate = await probeBingLogin(ctx, trace);
-      }
-      if (!samePage()) continue;
-      if (alternate && !transient(alternate.error)) result = alternate;
-    }
-    if (!result.error) {
-      if (await hasLoginPrompt(page) || !samePage()) continue;
-      return result;
-    }
-    reason = result.error;
-    if (!transient(reason)) break;
-    nextRequest = Date.now() + gaps[attempts++];
+    if (!await current()) continue;
+    return {...result, page, confirmedUrl:address.href, state};
   }
-  return {error:reason};
+  return finish('wait_timeout');
 }
 
 async function main(diagnostic) {
@@ -267,39 +383,47 @@ async function main(diagnostic) {
     console.log(JSON.stringify({ok:false, diagnostic, error:'无法启动登录浏览器，请检查所选浏览器，或在「参与模式」下载备用 Chromium'}));
     process.exit(2);
   }
-  const page = ctx.pages()[0] || (await ctx.newPage());
-
-  const openingError = await openLoginPage(page, diagnostic);
-  if (openingError) {
-    console.log(JSON.stringify({ok:false, reason:openingError, diagnostic}));
-    await closeWithTimeout(ctx);
-    process.exit(3);
-  }
-
-  const fromSignIn = diagnostic.stage === 'signin';
-  diagnostic.stage = 'confirm';
-  const confirmed = await waitForLogin(page, ctx, Date.now() + TIMEOUT_MS, diagnostic.trace, fromSignIn);
-  if (confirmed.error) {
-    const failure = page.isClosed() ? {error:'登录窗口已关闭'} : {reason:confirmed.error};
+  const first = ctx.pages()[0] || (await ctx.newPage());
+  const started = Date.now();
+  async function fail(failure) {
+    diagnostic.elapsedSeconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+    diagnostic.originalClosed = first.isClosed();
+    diagnostic.openPages ??= ctx.pages().filter(p => !p.isClosed()).length;
     await closeWithTimeout(ctx);
     console.log(JSON.stringify({ok:false, ...failure, diagnostic}));
     process.exit(3);
   }
 
-  diagnostic.stage = 'save';
-  const confirmedUrl = page.url();
-  const state = await ctx.storageState();
-  if (page.isClosed() || await hasLoginPrompt(page) || page.url() !== confirmedUrl) {
-    await closeWithTimeout(ctx);
-    console.log(JSON.stringify({ok:false, reason:'unconfirmed', diagnostic}));
-    process.exit(3);
+  const openingError = await openLoginPage(first, diagnostic);
+  if (openingError && !first.isClosed() && ctx.pages().length === 1 && !await hasLoginPrompt(first)) {
+    return fail({reason:openingError});
   }
+  const fromSignIn = diagnostic.stage === 'signin';
+  diagnostic.stage = 'confirm';
+  let confirmed;
+  try {
+    confirmed = await waitForLogin(first, ctx, Date.now() + TIMEOUT_MS, diagnostic.trace, fromSignIn,
+      {diagnostic, capture:true, pauseMs:INPUT_PAUSE_MS});
+  } catch {
+    diagnostic.endReason = 'browser_error';
+    return fail({error:'登录窗口意外关闭或页面加载失败，请重试。'});
+  }
+  if (confirmed.error) {
+    const messages = {
+      pages_closed:'登录窗口已关闭',
+      browser_disconnected:'登录浏览器已断开',
+      page_load_timeout:'登录页面加载超时，请重试',
+      wait_timeout:'登录等待超时，请重试',
+    };
+    const error = messages[diagnostic.endReason];
+    return fail(error ? {error} : {reason:confirmed.error});
+  }
+  diagnostic.stage = 'save';
+  const {page, confirmedUrl, state} = confirmed;
   try {
     saveSession(EMAIL, state);
   } catch {
-    console.log(JSON.stringify({ok:false, diagnostic, error:'无法保存登录会话，请检查数据目录权限或数据库占用。'}));
-    await closeWithTimeout(ctx);
-    process.exit(3);
+    return fail({error:'无法保存登录会话，请检查数据目录权限或数据库占用。'});
   }
   // A confirmed session survives a missing or unverified dashboard balance.
   // Save it first. An optional same-origin read must not turn a saved login into a failure.

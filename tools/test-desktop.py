@@ -649,7 +649,7 @@ class LoginBalanceTests(unittest.TestCase):
     def login(self, response):
         def run(args, **options):
             self.assertIn(self.email, args)
-            self.assertGreater(options["timeout"], 900)
+            self.assertEqual(options["timeout"], 33 * 60)
             if isinstance(response, Exception):
                 raise response
             options["stdout"].write(json.dumps(response).encode())
@@ -659,14 +659,16 @@ class LoginBalanceTests(unittest.TestCase):
                 patch.object(self.account.threading, "Thread", side_effect=lambda target, daemon: Mock(start=target)):
             result = self.account.start_login(self.email.lower(), existing_only=True)
             self.assertTrue(result["ok"], result)
+            self.assertEqual(result["timeout"], self.account.LOGIN_TIMEOUT)
             self.assertFalse(self.account.login_in_progress())
             return self.account.job_status(result["job"])
 
     def test_login_timeout_releases_slot_and_zero_is_saved(self):
-        timed_out = self.login(subprocess.TimeoutExpired("fixture", 1080))
+        timed_out = self.login(subprocess.TimeoutExpired("fixture", self.account.LOGIN_TIMEOUT))
         self.assertEqual(timed_out["state"], "failed")
         self.assertIn("超时", timed_out["msg"])
-        self.assertIn("超时", self.account.last_login_diagnostic())
+        self.assertIn("登录进程等待超时", self.account.last_login_diagnostic())
+        self.assertIn("1980 秒上限", self.account.last_login_diagnostic())
         self.assertNotIn("fixture", self.account.last_login_diagnostic())
         saved = self.login({"ok": True, "stage": "saved", "cookies": 1, "points": 0})
         self.assertTrue(saved["balanceSaved"])
@@ -764,6 +766,50 @@ class LoginBalanceTests(unittest.TestCase):
         legacy = self.login({"ok": False, "error": "登录窗口已关闭"})
         self.assertEqual(legacy["msg"], "登录窗口已关闭")
 
+    def test_login_window_diagnostic_and_timeout(self):
+        diagnostic = {"stage": "confirm", "browser": "msedge", "endReason": "wait_timeout",
+                      "elapsedSeconds": 1800, "openPages": 1, "originalClosed": True, "inputPending": True,
+                      "trace": [{"stage": "primary", "reason": "network", "status": 503}]}
+        result = self.login({"ok": False, "error": "登录等待超时，请重试", "diagnostic": diagnostic})
+        self.assertEqual(result["msg"], "登录等待超时，请重试")
+        self.assertFalse(result["confirmationPending"])
+        summary = self.login_report()["loginDiagnostic"]
+        for word in ("登录等待超时", "耗时 1800 秒", "剩余登录页 1 个", "原登录页已关闭", "仍有输入或验证提示", "HTTP 503"):
+            self.assertEqual(summary.count(word), 1, summary)
+        self.assertEqual(server.feedback_text(summary), summary)
+        self.assertIn(summary, self.login_report("/api/diagnostics")["report"])
+
+        blank = self.login({"ok": False, "error": "登录页面加载超时，请重试", "diagnostic": {
+            "stage": "confirm", "endReason": "page_load_timeout", "openPages": 1, "elapsedSeconds": 32}})
+        self.assertEqual(blank["msg"], "登录页面加载超时，请重试")
+        self.assertIn("剩余登录页 1 个", self.login_report()["loginDiagnostic"])
+
+        for end, error in (("pages_closed", "登录窗口已关闭"), ("browser_disconnected", "登录浏览器已断开")):
+            with self.subTest(end=end):
+                result = self.login({"ok": False, "error": error, "diagnostic": {
+                    "stage": "confirm", "endReason": end, "elapsedSeconds": 0, "openPages": 0,
+                    "originalClosed": True, "inputPending": False}})
+                self.assertEqual(result["msg"], error)
+                summary = self.login_report()["loginDiagnostic"]
+                for word in (error, "耗时 0 秒", "剩余登录页 0 个", "未检测到输入或验证提示"):
+                    self.assertEqual(summary.count(word), 1, summary)
+
+    def test_login_window_diagnostic_rejects_untrusted_values(self):
+        payload = {"reason": "unconfirmed"}
+        expected = self.account._login_failure(payload)
+        private = "https://private.invalid/secret"
+        for value in (True, False, -1, self.account.LOGIN_TIMEOUT + 1, 0.5, "2", private, [], {}):
+            with self.subTest(value=value):
+                diagnostic = {"elapsedSeconds": value, "openPages": value, "endReason": value,
+                              "originalClosed": 1, "inputPending": private, "text": private}
+                self.assertEqual(self.account._login_failure({**payload, "diagnostic": diagnostic}), expected)
+        _, summary = self.account._login_failure({**payload, "diagnostic": {
+            "endReason": "browser_error", "openPages": 101, "originalClosed": False, "inputPending": 0}})
+        self.assertIn("浏览器异常", summary)
+        self.assertIn("原登录页仍打开", summary)
+        self.assertNotIn("剩余登录页", summary)
+        self.assertNotIn("输入", summary)
+
     def test_login_saves_session_independently_of_unverified_points(self):
         self.email = "Pending@example.invalid"
         self.account.save({"active": self.email, "accounts": [{"email": self.email}]})
@@ -791,14 +837,88 @@ class LoginBalanceTests(unittest.TestCase):
             self.assertTrue(saved["balanceSaved"])
             self.assertEqual(self.balance.recent(server.DATA_DIR)[self.email.lower()]["balance"], value)
 
+    def test_account_removal_during_login_is_atomic(self):
+        other = "other@example.invalid"
+        self.account.add(other)
+        self.account.toggle(self.email, False)
+        with patch.object(self.account.threading, "Thread"):
+            login = self.account.start_login(self.email, existing_only=True)
+            self.assertTrue(login["ok"])
+            self.assertFalse(self.account.remove(self.email.lower()))
+            for action, selected in (("remove_selected", [other, self.email]), ("remove_disabled", None)):
+                result = self.account.bulk(action, selected)
+                self.assertFalse(result["ok"])
+                self.assertIn("登录", result["msg"])
+                self.assertEqual(len(self.account.load()["accounts"]), 2)
+            self.assertTrue(self.account.remove(other))
+            self.account._jobs[login["job"]]["state"] = "failed"
+            self.assertTrue(self.account.remove(self.email))
+            self.assertFalse(self.account.start_login(self.email, existing_only=True)["ok"])
+            self.assertEqual(self.account.load()["accounts"], [])
+
     def test_relogin_clears_stale_sync_and_rejects_wrong_account(self):
-        for state in ("syncing", "failed"):
+        for state in ("syncing", "failed", "ready"):
             server._balance_jobs[self.email] = {"state": state, "started": 100, "deadline": 1}
             server._expire_balance_syncs([{"email": self.email.lower(), "lastLogin": 101000}])
             self.assertEqual(server._balance_jobs, {})
         self.assertFalse(server.start_balance_sync('other@example.invalid')["ok"])
         with patch.object(self.account, "login_in_progress", return_value=True):
             self.assertFalse(server.start_balance_sync(self.email)["ok"])
+
+    def test_balance_job_identity_and_relogin(self):
+        ids = set()
+        for failure in (None, "network"):
+            with patch.object(server.threading, "Thread") as worker, patch.object(
+                    self.balance, "read", return_value=123, side_effect=self.balance.SyncError(failure) if failure else None):
+                started = server.start_balance_sync(self.email)
+                self.assertTrue(started["ok"])
+                key = started["syncId"]
+                self.assertIsInstance(key, str)
+                self.assertNotIn(key, ids)
+                ids.add(key)
+                pending = server.build_status()["balanceSync"]
+                self.assertEqual((pending["syncId"], pending["state"]), (key, "syncing"))
+                worker.call_args.kwargs["target"]()
+                final = server.build_status()["balanceSync"]
+                self.assertEqual((final["syncId"], final["state"]), (key, "failed" if failure else "ready"))
+                for item in (started, pending, final):
+                    self.assertFalse({"email", "started", "deadline", "loginAt"} & item.keys())
+                self.account.mark_login(self.email)
+                self.assertEqual(server.build_status()["balanceSync"], {})
+
+    def test_late_balance_worker_after_relogin_does_not_report_or_overwrite(self):
+        for failure in (None, "needs_login", "timeout", "network"):
+            with self.subTest(failure=failure), patch.object(server.threading, "Thread") as worker, \
+                    patch.object(self.balance, "record_failure") as record, \
+                    patch.object(self.balance, "mark_rejected") as reject, \
+                    patch.object(self.balance, "save") as save:
+                self.assertTrue(server.start_balance_sync(self.email)["ok"])
+                job = server._balance_jobs[self.email]
+
+                def late(*args, **kwargs):
+                    self.account.mark_login(self.email)
+                    if failure == "timeout":
+                        job["deadline"] = -1
+                    if failure:
+                        raise self.balance.SyncError(failure)
+                    return 999
+
+                with patch.object(self.balance, "read", side_effect=late):
+                    worker.call_args.kwargs["target"]()
+                self.assertNotIn(self.email, server._balance_jobs)
+                record.assert_not_called()
+                reject.assert_not_called()
+                save.assert_not_called()
+
+    def test_relogin_during_status_poll_prevents_false_timeout(self):
+        with patch.object(server.threading, "Thread"), patch.object(self.balance, "record_failure") as record:
+            self.assertTrue(server.start_balance_sync(self.email)["ok"])
+            before = self.account.load()["accounts"]
+            self.account.mark_login(self.email)
+            server._balance_jobs[self.email]["deadline"] = -1
+            server._expire_balance_syncs(before)
+            self.assertNotIn(self.email, server._balance_jobs)
+            record.assert_not_called()
 
     def test_switch_during_sync_and_last_good_balance(self):
         other = "other@example.invalid"

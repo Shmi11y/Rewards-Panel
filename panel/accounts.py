@@ -106,7 +106,8 @@ RE_BALANCE = re.compile(r"\| (?:currentBalance|当前余额|现余额)=(\d+)(?=\
 
 _lock = threading.RLock()
 _jobs: dict[str, dict] = {}
-LOGIN_TIMEOUT = 18 * 60  # Includes browser startup, 15 minutes of interaction and shutdown.
+# 15 minutes to confirm, up to 15 more for Microsoft sign-in/verification, 3 for startup and cleanup.
+LOGIN_TIMEOUT = 33 * 60
 
 
 # ---------------------------------------------------------------- 存取
@@ -334,14 +335,7 @@ def update(email: str, fields: dict) -> dict:
 
 
 def remove(email: str) -> bool:
-    with _lock:
-        data = load()
-        before = len(data["accounts"])
-        data["accounts"] = [a for a in data["accounts"] if a["email"].lower() != email.lower()]
-        if (data.get("active") or "").lower() == email.lower():
-            data["active"] = data["accounts"][0]["email"] if data["accounts"] else None
-        save(data)
-        return len(data["accounts"]) < before
+    return bulk("remove_selected", [email])["ok"]
 
 
 def bulk(action: str, emails: list[str] | None = None) -> dict:
@@ -362,6 +356,10 @@ def bulk(action: str, emails: list[str] | None = None) -> dict:
             return {"ok": False, "msg": "所选账号已变更，请刷新后重新选择"}
         if action in ("remove_selected", "remove_disabled"):
             removed = selected if selected_action else {a["email"].lower() for a in targets if not a.get("enabled", True)}
+            # A pending login can still write its result. Check the whole
+            # selection under the same lock used to start login before saving.
+            if any(job["state"] == "running" and job["email"].lower() in removed for job in _jobs.values()):
+                return {"ok": False, "msg": "所选账号正在登录，请先完成登录或关闭登录窗口"}
             data["accounts"] = [a for a in data["accounts"] if a["email"].lower() not in removed]
             changed = len(removed)
             if data.get("active") and not any(
@@ -740,8 +738,14 @@ _LOGIN_REASONS = {
 }
 _LOGIN_ERRORS = {
     "无法启动登录浏览器，请检查所选浏览器，或在「参与模式」下载备用 Chromium",
-    "登录窗口已关闭", "登录等待超时，请重试", "无法保存登录会话，请检查数据目录权限或数据库占用。",
+    "登录窗口已关闭", "登录浏览器已断开", "登录等待超时，请重试", "登录页面加载超时，请重试",
+    "无法保存登录会话，请检查数据目录权限或数据库占用。",
     "登录窗口意外关闭或页面加载失败，请重试。",
+}
+_LOGIN_END_REASONS = {
+    "pages_closed": "登录窗口已关闭", "browser_disconnected": "登录浏览器已断开",
+    "wait_timeout": "登录等待超时", "confirmation_failed": "登录确认失败",
+    "page_load_timeout": "登录页面加载超时", "browser_error": "浏览器异常",
 }
 
 
@@ -815,7 +819,22 @@ def _login_failure(payload: dict) -> tuple[str, str]:
         message = balance.MESSAGES.get(reason, error)
     if label and reason and reason != "unconfirmed":
         message = f"{label}时，{message}"
-    parts = [label, f"浏览器 {channel}" if channel else "", _LOGIN_REASONS.get(reason, error), *steps[-6:]]
+    detail = _LOGIN_REASONS.get(reason, error)
+    parts = [label, f"浏览器 {channel}" if channel else "", detail]
+    end = data.get("endReason")
+    outcome = _LOGIN_END_REASONS.get(end) if isinstance(end, str) else None
+    if outcome and not detail.startswith(outcome):
+        parts.append(outcome)
+    elapsed, pages = data.get("elapsedSeconds"), data.get("openPages")
+    if type(elapsed) is int and 0 <= elapsed <= LOGIN_TIMEOUT:
+        parts.append(f"耗时 {elapsed} 秒")
+    if type(pages) is int and 0 <= pages <= 100:
+        parts.append(f"剩余登录页 {pages} 个")
+    if type(data.get("originalClosed")) is bool:
+        parts.append("原登录页已关闭" if data["originalClosed"] else "原登录页仍打开")
+    if type(data.get("inputPending")) is bool:
+        parts.append("仍有输入或验证提示" if data["inputPending"] else "未检测到输入或验证提示")
+    parts.extend(steps[-6:])
     return message, " · ".join(filter(None, parts))
 
 
@@ -876,7 +895,8 @@ def start_login(email: str, *, existing_only: bool = False) -> dict:
             with TemporaryDirectory(prefix="login-profile.", dir=DATA_DIR, ignore_cleanup_errors=True) as profile:
                 capture_login(env, profile)
         except subprocess.TimeoutExpired:
-            finish("failed", "登录等待超时，请关闭残留登录窗口后重试")
+            finish("failed", "登录等待超时，请关闭残留登录窗口后重试",
+                   diagnostic=f"登录进程等待超时 · 已达到 {LOGIN_TIMEOUT} 秒上限")
         except OSError:
             finish("failed", "无法准备登录窗口")
         finally:

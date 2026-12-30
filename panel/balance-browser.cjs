@@ -139,8 +139,8 @@ async function probeRewards(page, timeout = 8000, forBalance = false, trace) {
     return probeUserInfo(page, REWARDS_INFO, timeout, forBalance, trace);
 }
 
-// Keep the interactive page untouched. Use the same browser, proxy, TLS and
-// temporary sign-in profile, never a second HTTP client or exported cookies.
+// Keep the interactive page untouched. An interactive caller can retain a
+// redirected challenge for the user to finish in the same browser.
 async function probeBingLogin(context, trace) {
     let tab;
     try {
@@ -157,7 +157,7 @@ async function probeBingLogin(context, trace) {
         recordLoginStep(trace, 'bing', networkError(error), undefined, error);
         return {error:networkError(error)};
     } finally {
-        await closeWithTimeout(tab);
+        if (!await context.keepLoginPage?.(tab)) await closeWithTimeout(tab);
     }
 }
 
@@ -216,6 +216,12 @@ async function probeUserInfo(page, endpoint, timeout, forBalance, trace) {
         }
         return result;
     } catch (error) {
+        // A closing tab or a navigation can interrupt evaluate() without any
+        // network failure. Let the login worker follow the remaining windows.
+        if (page.isClosed?.() || page.url() !== current.href ||
+                /Execution context was destroyed|Target page, context or browser has been closed/i.test(error?.message || '')) {
+            return unknown;
+        }
         recordLoginStep(trace, stage, networkError(error), undefined, error);
         return {error:networkError(error)};
     } finally {
@@ -230,10 +236,13 @@ async function confirmRewards(page, timeout) {
 
 // The first-party home page can render the same dashboard without changing
 // paths. Require the same membership and matching counters on both paths.
+function isDashboardAddress({origin, pathname}) {
+    return origin === 'https://rewards.bing.com' && /^\/(?:dashboard\/?)?$/i.test(pathname);
+}
+
 async function readDashboard(page) {
     const address = page.url();
-    const {origin, pathname} = new URL(address);
-    if (origin !== 'https://rewards.bing.com' || !/^\/(?:dashboard\/?)?$/i.test(pathname)) return null;
+    if (!isDashboardAddress(new URL(address))) return null;
     try {
         const snapshot = () => page.evaluate(() => {
             if (location.origin !== 'https://rewards.bing.com' || !/^\/(?:dashboard\/?)?$/i.test(location.pathname)) return null;
@@ -379,7 +388,7 @@ async function readRewardsBalance(page, trace = [], deadline = Date.now() + 5500
                     break;
                 }
                 if (!page.waitForTimeout || Date.now() + 500 >= renderedBy ||
-                        !page.url().startsWith(DASHBOARD) || page.isClosed?.()) break;
+                        page.isClosed?.() || !isDashboardAddress(new URL(page.url()))) break;
                 await page.waitForTimeout(400);
             }
             if (deadline - Date.now() < 1000) return {error:'timeout'};
@@ -494,4 +503,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = {readDashboard, readRewardsBalance, readSessions, confirmRewards, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead, recordLoginStep};
+module.exports = {isDashboardAddress, readDashboard, readRewardsBalance, readSessions, confirmRewards, probeRewards, probeBingLogin, httpError, loginOutcome, browserArgs, browserProxy, networkError, transientRead, recordLoginStep};

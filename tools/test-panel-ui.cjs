@@ -38,6 +38,69 @@ const responses = {
     '/api/login-status':{state:'failed',msg:'无法解析 Rewards 域名'},
 };
 
+async function testLoginRecovery(page) {
+    const login = page.locator('#accGrid [data-act=login]').first();
+    const startPath = '**/api/accounts/login', pollPath = '**/api/login-status?*';
+    let starts = 0, polls = 0;
+    const start = route=>route.fulfill({json:{ok:true,job:'reconnect-'+(++starts)}});
+    const poll = route=>{
+        if (starts>1) return route.fulfill({json:{state:'unknown'}});
+        if (++polls<=4) return route.fulfill({status:503});
+        return route.fulfill({json:{state:'saved',balanceSaved:true,msg:'登录已恢复'}});
+    };
+    await page.route(startPath,start);
+    await page.route(pollPath,poll);
+    try {
+        await login.dblclick();
+        await page.waitForSelector('#toast:has-text("正在重连")');
+        assert.equal(starts,1);
+        await page.waitForSelector('#toast:has-text("登录已恢复")');
+        assert.equal(polls,5);
+        await login.click();
+        await page.waitForSelector('#toast:has-text("找不到本次登录记录")');
+        assert.equal(starts,2);
+        assert(await page.isHidden('#accountLoginFeedback'));
+        console.log('PASS duplicate login clicks, recovery after four failed polls and missing job notice');
+    } finally {
+        await page.unroute(startPath,start);
+        await page.unroute(pollPath,poll);
+    }
+}
+
+async function testBalanceResults(page) {
+    const path = '**/api/balance/sync';
+    const select = email=>{
+        status.accounts.active=email;
+        for (const row of accounts) row.active=row.email===email;
+    };
+    let attempt=0;
+    const sync = route=>{
+        attempt++;
+        if (attempt===1) {
+            select(second);
+            status.balanceSync={state:'failed',syncId:'other',reason:'needs_login',message:'Other account'};
+        } else if (attempt===2) {
+            status.balanceSync={state:'ready',syncId:'replaced',balance:900};
+        } else {
+            status.balanceSync={state:'ready',syncId:'current',balance:101};
+        }
+        return route.fulfill({json:{ok:true,syncId:'current'}});
+    };
+    await page.route(path,sync);
+    try {
+        for (const expected of ['账号已切换','同步状态已变化','余额同步完成']) {
+            await page.click('#syncBalance');
+            await page.waitForSelector('#toast:has-text("'+expected+'")',{timeout:5000});
+        }
+        assert.equal(attempt,3);
+        console.log('PASS balance results stay bound to the requested account and sync job');
+    } finally {
+        select(first);
+        delete status.balanceSync;
+        await page.unroute(path,sync);
+    }
+}
+
 async function testLoginFeedback(page) {
     const preview = async () => {
         await page.click('#prepareFeedback');
@@ -103,7 +166,7 @@ async function testLoginPage(browser) {
             return route.fulfill({contentType:'text/html;charset=utf-8',body:url.pathname==='/earn'?'Loading':html});
         });
         const page = await context.newPage();
-        const fixture = {cookies:async()=>[{name:'RPSSecAuth'}], newPage:()=>context.newPage()};
+        const fixture = {pages:()=>context.pages(), cookies:async()=>[{name:'RPSSecAuth'}], newPage:()=>context.newPage()};
         await page.goto(base+'/');
         const confirmed = {dashboardLogin:true, points:null};
         assert.deepEqual(await waitForLogin(page,fixture,Date.now()+9000,[]),confirmed);
@@ -119,6 +182,62 @@ async function testLoginPage(browser) {
         console.log('PASS real browser home and dashboard confirmation with unavailable API (isolated fixtures)');
     } finally {
         await context.close();
+    }
+}
+
+async function testLoginPopup(browser) {
+    const {waitForLogin} = require(path.join(root,'login.js'));
+    const ctx = await browser.newContext({serviceWorkers:'block'});
+    const base = 'https://rewards.bing.com';
+    const api = base + '/api/getuserinfo';
+    const signIn = 'https://login.live.com/';
+    const diagnostic = {}, trace = [];
+    let pending, saves = 0;
+    try {
+        await ctx.route('**/*', async route=>{
+            const url = route.request().url();
+            if (url===api) { pending=route; return; }
+            const pages = {
+                [base+'/']:'<button onclick="window.open(\''+signIn+'\')">Sign in</button>',
+                [signIn]:'<input type="email">',
+                [base+'/dashboard']:'2,107<br>Gold member<br>Available points: 2,107<br>Redeem',
+            };
+            if (!(url in pages)) return route.abort();
+            await route.fulfill({contentType:'text/html',body:pages[url]});
+        });
+        const first = await ctx.newPage();
+        await first.goto(base+'/');
+        const fixture = {
+            pages:()=>ctx.pages(), cookies:async()=>[{name:'RPSSecAuth'}],
+            storageState:async()=>{ saves++; return {}; },
+        };
+        const request = first.waitForRequest(api,{timeout:15000});
+        const login = waitForLogin(first,fixture,Date.now()+45000,trace,false,{capture:true,diagnostic});
+        await request;
+        const [popup] = await Promise.all([first.waitForEvent('popup'),first.click('button')]);
+        await popup.fill('input','demo');
+        await first.close();
+        // A slow browser may observe the prompt before first.close() finishes.
+        // Wait for a poll that has observed both sides of the handoff.
+        const until = Date.now()+15000;
+        while (!(diagnostic.inputPending && diagnostic.originalClosed) && !diagnostic.endReason && Date.now()<until) {
+            await popup.waitForTimeout(100);
+        }
+        assert(diagnostic.inputPending && diagnostic.originalClosed,JSON.stringify(diagnostic));
+        assert.equal(diagnostic.openPages,1);
+        assert.equal(saves,0);
+        assert(!trace.some(step=>step.reason==='network'));
+        await popup.fill('input','demo-continued');
+        await popup.goto(base+'/dashboard');
+        const result = await login;
+        assert.equal(result.page,popup);
+        assert.equal(result.dashboardLogin,true);
+        assert.equal(saves,1);
+        assert(!JSON.stringify(diagnostic).includes('demo'));
+        console.log('PASS login popup survives original page closure during pending API request and confirms on return');
+    } finally {
+        await pending?.abort().catch(()=>{});
+        await ctx.close();
     }
 }
 
@@ -241,8 +360,10 @@ async function test(page) {
         throw error;
     });
     assert(await page.isHidden('#startupIssue'));
+    await testBalanceResults(page);
     await click('header [data-nav=accounts]');
     check((await text('#accSummary')).includes('+7'),'combined points');
+    await testLoginRecovery(page);
     await testLoginFeedback(page);
     await page.fill('#accSearch','sam1');
     check((await text('#accSummary')).includes('无法单独合计'),'ambiguous filtered score');
@@ -336,7 +457,7 @@ async function test(page) {
 (async()=>{
     const browser=await chromium.launch({headless:true});
     try {
-        await testLoginPage(browser);
+        await Promise.all([testLoginPage(browser),testLoginPopup(browser)]);
         await test(await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}));
     }
     finally { await browser.close(); }

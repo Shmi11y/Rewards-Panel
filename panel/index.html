@@ -1847,7 +1847,7 @@
       <label class="chk" style="display:flex"><input type="checkbox" id="feedbackIncludeReport"><span>附上完整脱敏报告（含最近的余额同步异常<span id="feedbackReportLogin">和登录异常</span>）</span></label>
       <button class="primary" id="prepareFeedback" type="submit">预览反馈</button>
     </div>
-    <p class="sub" id="feedbackLoginHint" hidden>如有记录，预览中会附上最近一次登录异常的时间、浏览器、失败阶段和脱敏错误信息。可在正文中删除，不会自动发送。</p>
+    <p class="sub" id="feedbackLoginHint" hidden>如有记录，预览中会附上最近一次登录异常的时间、耗时、浏览器、窗口状态和结束原因。不记录输入内容，可在正文中删除，不会自动发送。</p>
   </form>
   <p class="sub card-actions" id="feedbackStatus" role="status"></p>
   <div id="feedbackPreview" class="card-actions" hidden>
@@ -3211,7 +3211,7 @@ async function showStartProblem(result){
   if(!confirmed) return;
   if(page==='about') openTroubleshooting();
   else nav(page);
-  if(email) await doLogin(email);
+  if(email) await doLogin(email,'/api/accounts/login',null,true);
 }
 
 function renderStartupHelp(run){
@@ -4728,22 +4728,31 @@ async function syncBalance(email,{announce=true}={}){
   try{
     const result=await post('/api/balance/sync',{email},AbortSignal.timeout(10000));
     if(!result.ok) throw new Error(result.msg);
-    await tick();
-    // The POST only queues the worker. Keep reading until the server commits
-    // a ready/failed result so the login flow cannot leave a stale spinner or
-    // an old balance timestamp on screen.
+    // The shared status is for the active account, which can change while
+    // the worker is running. Only consume a fresh response for this job.
+    let fresh=await tick();
     const deadline=Date.now()+balanceSyncWaitMs;
-    while(Date.now()<deadline){
-      const sync=STATUS?.balanceSync;
-      if(sync && sync.state!=='syncing'){ final=sync; break; }
+    for(;;){
+      if(fresh){
+        const sync=STATUS?.balanceSync;
+        if(STATUS?.accounts?.active?.toLowerCase()!==email?.toLowerCase()){
+          final={state:'changed',message:'账号已切换，请在对应账号下查看余额'};
+          break;
+        }
+        if(!result.syncId || sync?.syncId!==result.syncId){
+          final={state:'changed',message:'余额同步状态已变化，请以总览为准'};
+          break;
+        }
+        if(sync.state==='ready'||sync.state==='failed'){ final=sync; break; }
+      }
+      if(Date.now()>=deadline) break;
       await new Promise(resolve=>setTimeout(resolve,750));
-      await refreshStatus();
+      fresh=await refreshStatus();
     }
-    if(!final && STATUS?.balanceSync?.state!=='syncing') final=STATUS.balanceSync;
     if(announce){
       if(final?.state==='ready') toast('余额同步完成','success');
       else if(final?.state==='failed') toast(final.message||'余额同步失败','failed');
-      else toast('余额仍在同步，面板会继续更新');
+      else toast(final?.message||'暂时无法确认同步结果，请稍后查看总览');
     }
     return final;
   }catch(error){
@@ -4949,6 +4958,35 @@ async function readPanelStatus(){
   return false;
 }
 
+async function waitForLoginResult(result,feedback){
+  const deadline=Date.now()+((result.timeout||1980)+15)*1000;
+  let failures=0;
+  while(Date.now()<deadline){
+    // Check the actual result after wake-up, even if the timer fired late.
+    await new Promise(resolve=>setTimeout(resolve,2500));
+    let status;
+    try{
+      const response=await fetch('/api/login-status?job='+encodeURIComponent(result.job),{cache:'no-store',signal:AbortSignal.timeout(8000)});
+      if(!response.ok) throw new Error();
+      status=await response.json();
+      if(!['running','saved','failed','unknown'].includes(status?.state)) throw new Error();
+    }catch{
+      if(++failures===4) feedback('暂时无法读取登录结果，正在重连，请保留登录窗口。');
+      continue;
+    }
+    if(status.state==='unknown'){
+      feedback('找不到本次登录记录，请在账号页确认登录状态。');
+      return null;
+    }
+    if(status.state!=='running') return status;
+    if(failures>=4) feedback('已重新连接，请在浏览器中继续登录。');
+    failures=0;
+  }
+  feedback('登录等待超时，请在账号页确认登录状态。');
+  return null;
+}
+
+let loginPending=false;
 async function doLogin(email, endpoint='/api/accounts/login', output=null, existingOnly=false){
   function feedback(message,failed=false){
     if(!output) toast(message,failed?'failed':'info');
@@ -4965,60 +5003,35 @@ async function doLogin(email, endpoint='/api/accounts/login', output=null, exist
       notice.append(' ',button);
     }
   }
-  let result;
-  try{ result=await post(endpoint,existingOnly?{email,existingOnly}:{email},AbortSignal.timeout(12000)); }
-  catch(error){ feedback('无法打开登录窗口，请重试。'); return false; }
-  if(!result.ok){ feedback(result.msg||'启动失败'); return false; }
-  $('accountLoginFeedback').hidden=true;
-  feedback('正在打开登录窗口，请在浏览器中完成登录');
-  const deadline=Date.now()+((result.timeout||1080)+15)*1000;
-  return new Promise(resolve=>{
-    let failures=0;
-    const poll=async()=>{
-      if(Date.now()>=deadline){
-        feedback('登录等待超时，请检查账号状态后重试。');
-        resolve(false);
-        return;
+  if(loginPending){ feedback('正在处理上一次登录，请稍候。'); return false; }
+  loginPending=true;
+  try{
+    let result;
+    try{ result=await post(endpoint,existingOnly?{email,existingOnly}:{email},AbortSignal.timeout(12000)); }
+    catch{ feedback('暂时无法确认登录窗口是否已打开，请检查浏览器后再试。'); return false; }
+    if(!result.ok){ feedback(result.msg||'启动失败'); return false; }
+    $('accountLoginFeedback').hidden=true;
+    feedback('正在打开登录窗口，请在浏览器中完成登录');
+    const status=await waitForLoginResult(result,feedback);
+    if(!status){ tick(); return false; }
+    if(status.state==='saved' && status.balanceSaved===false) await tick();
+    const refresh=status.state==='saved' && status.balanceSaved===false && !status.deferSync && desktopMode
+      && STATUS?.app?.platform==='windows' && status.email?.toLowerCase()===STATUS?.accounts?.active?.toLowerCase();
+    if(status.state==='saved') feedback(refresh?'登录成功，正在同步余额':status.msg||'登录成功');
+    else if(status.confirmationPending) feedback('面板未确认登录，本次未保存。'+status.msg,true);
+    else feedback('登录失败：'+(status.msg||'请重试'),true);
+    if(refresh){
+      const synced=await syncBalance(status.email,{announce:false});
+      if(synced?.state==='ready') feedback('登录成功，余额已同步');
+      else if(synced?.state==='failed'){
+        feedback(synced.reason==='needs_login'
+          ? '登录确认成功，但当前会话已失效，请重新登录'
+          : '登录成功，但余额同步失败：'+(synced.message||'请稍后重试'));
       }
-      let status={};
-      try{
-        const response=await fetch('/api/login-status?job='+encodeURIComponent(result.job),{cache:'no-store',signal:AbortSignal.timeout(8000)});
-        if(!response.ok) throw new Error();
-        status=await response.json();
-        if(!status?.state) throw new Error();
-        failures=0;
-      }catch(error){
-        if(++failures>=4){
-          feedback('暂时无法读取登录结果，请在账号页确认状态。');
-          resolve(false);
-          return;
-        }
-        setTimeout(poll,2500);
-        return;
-      }
-      if(['saved','failed','unknown'].includes(status.state)){
-        if(status.state==='saved' && status.balanceSaved===false) await tick();
-        const refresh=status.state==='saved' && status.balanceSaved===false && !status.deferSync && desktopMode
-          && STATUS?.app?.platform==='windows' && status.email?.toLowerCase()===STATUS?.accounts?.active?.toLowerCase();
-        if(status.state==='saved') feedback(refresh?'登录成功，正在同步余额':status.msg||'登录成功');
-        else if(status.confirmationPending) feedback('面板未确认登录，本次未保存。'+status.msg,true);
-        else feedback('登录失败：'+(status.msg||'窗口已关闭'),status.state==='failed');
-        if(refresh){
-          const synced=await syncBalance(status.email,{announce:false});
-          if(synced?.state==='ready') feedback('登录成功，余额已同步');
-          else if(synced?.state==='failed'){
-            const row=STATUS?.accounts?.items?.find(item=>item.email?.toLowerCase()===status.email?.toLowerCase());
-            feedback(row?.needsLogin || synced.reason==='needs_login'
-              ? '登录确认成功，但当前会话已失效，请重新登录'
-              : '登录成功，但余额同步失败：'+(synced.message||'请稍后重试'));
-          }
-          else feedback('登录成功，余额仍在同步，面板会继续更新');
-        }else if(status.state!=='saved' || status.balanceSaved!==false) tick();
-        resolve(status.state==='saved');
-      }else setTimeout(poll,2500);
-    };
-    setTimeout(poll,2500);
-  });
+      else feedback('登录成功，'+(synced?.message||'余额待确认，请稍后查看总览'));
+    }else if(status.state!=='saved' || status.balanceSaved!==false) tick();
+    return status.state==='saved';
+  }finally{ loginPending=false; }
 }
 
 document.querySelectorAll('.navitem[data-nav]').forEach(n=>n.onclick=()=>nav(n.dataset.nav));
@@ -5081,7 +5094,7 @@ $('btnAdd').onclick=async()=>{
   if(STATUS?.accounts?.items.length && !await confirmRisk()) return;
   const email=await dialog({
     title:'添加账号',
-    desc:'输入微软账号邮箱，在弹出的浏览器中完成登录和验证。请等待面板提示登录成功，再关闭窗口。',
+    desc:'输入微软账号邮箱，在弹出的浏览器中完成登录和验证。面板通常等待 15 分钟，登录或验证期间最多延长 15 分钟。请等面板确认后再关闭窗口。',
     placeholder:'name@outlook.com', ok:'打开登录窗口'
   });
   if(!email) return;
@@ -5105,13 +5118,17 @@ $('accGrid').onclick=async e=>{
     toast(result.ok?'已恢复账号任务':result.msg||'恢复失败');
     return tick();
   }
-  if(act==='login') return doLogin(email);
+  if(act==='login') return doLogin(email,'/api/accounts/login',null,true);
   if(act==='switch') return switchAccount(email);
   if(act==='toggle'){ await post('/api/accounts/toggle',{email,enabled:b.dataset.on!=='1'}); return tick(); }
   if(act==='remove'){
     const yes=await dialog({title:'删除账号',desc:'确定从列表移除 '+email+' ？登录会话不会立刻失效，但不再参与任务。',input:false,destructive:true,ok:'确认删除'});
     if(!yes) return;
-    await post('/api/accounts/remove',{email}); toast('已移除'); tick();
+    try{
+      const result=await post('/api/accounts/remove',{email});
+      toast(result.ok?'已移除':result.msg||'移除失败',result.ok?'success':'failed');
+    }catch{ toast('未能确认移除结果，请刷新账号列表','failed'); }
+    return tick();
   }
 };
 
@@ -5809,6 +5826,7 @@ $('accountBulkActions').onclick=async event=>{
   const button=event.target.closest('[data-bulk]');
   if(!button || accountBulkBusy || STATUS?.running) return;
   const action=button.dataset.bulk, label=button.textContent;
+  if(action==='relogin' && loginPending) return toast('正在处理上一次登录，请稍候。');
   const targets=accountBulkTargets(action);
   if(!targets.length) return;
   accountBulkBusy=true;

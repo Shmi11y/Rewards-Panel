@@ -1084,7 +1084,7 @@ _balance_jobs: dict[str, dict] = {}
 
 
 def _balance_failure(job: dict, error: balance.SyncError) -> dict:
-    return {"state": "failed", "reason": error.reason, "message": str(error), "started": job["started"],
+    return {**job, "state": "failed", "reason": error.reason, "message": str(error),
             "summary": balance.record_failure(DATA_DIR, error)}
 
 
@@ -1092,75 +1092,90 @@ def _expire_balance_syncs(accounts=None) -> None:
     now = time.monotonic()
     logins = {row["email"].casefold(): row.get("lastLogin") or 0 for row in accounts or ()}
     for email, job in list(_balance_jobs.items()):
-        if accounts is not None and (email.casefold() not in logins or
-                (job.get("started") and logins[email.casefold()] > job["started"] * 1000)):
+        key = email.casefold()
+        if accounts is not None and (key not in logins or logins[key] > job.get("loginAt", job["started"] * 1000)):
             _balance_jobs.pop(email)
             continue
         if job["state"] == "syncing" and now >= job["deadline"]:
-            _balance_jobs[email] = _balance_failure(job, balance.SyncError("timeout"))
+            # The status poll may have read its account list before a login
+            # completed. Recheck under the account lock before logging a timeout.
+            with acct._lock:
+                fresh = acct.load(read_only=True)["accounts"]
+                if not any(row["email"].casefold() == key and (row.get("lastLogin") or 0) == job.get("loginAt", 0)
+                           for row in fresh):
+                    _balance_jobs.pop(email)
+                    continue
+                _balance_jobs[email] = _balance_failure(job, balance.SyncError("timeout"))
 
 
 def start_balance_sync(expected_email=None) -> dict:
-    accounts = acct.load()
-    email = accounts.get("active")
-    if not email:
-        return {"ok": False, "msg": "请先选择账号"}
-    if expected_email is not None and (not isinstance(expected_email, str)
-                                       or expected_email.casefold() != email.casefold()):
-        return {"ok": False, "msg": "当前账号已切换，请在总览重新同步余额"}
-    if acct.login_in_progress():
-        return {"ok": False, "msg": "正在登录，请在登录完成后再同步余额"}
-    with _balance_lock:
+    with _balance_lock, acct._lock:
+        accounts = acct.load()
+        email = accounts.get("active")
+        if not email:
+            return {"ok": False, "msg": "请先选择账号"}
+        if expected_email is not None and (not isinstance(expected_email, str)
+                                           or expected_email.casefold() != email.casefold()):
+            return {"ok": False, "msg": "当前账号已切换，请在总览重新同步余额"}
+        if acct.login_in_progress():
+            return {"ok": False, "msg": "正在登录，请在登录完成后再同步余额"}
         _expire_balance_syncs(accounts["accounts"])
         if any(job["state"] == "syncing" for job in _balance_jobs.values()):
             return {"ok": False, "msg": "已有余额同步正在进行"}
-        job = {"state": "syncing", "started": time.time(), "deadline": time.monotonic() + balance.QUERY_TIMEOUT + 10}
+        account = next(row for row in accounts["accounts"] if row["email"].casefold() == email.casefold())
+        proxy = {"url": account.get("proxy_url", ""), "port": account.get("proxy_port", 0),
+                 "username": account.get("proxy_user", ""), "password": account.get("proxy_pass", "")}
+        job = {"state": "syncing", "syncId": secrets.token_hex(12), "started": time.time(),
+               "loginAt": account.get("lastLogin") or 0, "deadline": time.monotonic() + balance.QUERY_TIMEOUT + 10}
         _balance_jobs[email] = job
+
+    def finish(points=None, failure=None) -> None:
+        # A new login may finish while the browser is working. Check the
+        # account before committing a balance, rejection or timeout diagnostic.
+        with _balance_lock, acct._lock:
+            if _balance_jobs.get(email) is not job:
+                return
+            try:
+                rows = acct.load(read_only=True)["accounts"]
+            except OSError:
+                _balance_jobs[email] = _balance_failure(job, balance.SyncError("storage"))
+                return
+            _expire_balance_syncs(rows)
+            if _balance_jobs.get(email) is not job:
+                return
+            if failure is None:
+                try:
+                    balance.save(DATA_DIR, email, points, time.time(), "online")
+                    _balance_jobs[email] = {**job, "state": "ready", "balance": points}
+                    return
+                except (OSError, sqlite3.Error):
+                    failure = balance.SyncError("storage")
+            if failure.reason == "needs_login":
+                try:
+                    balance.mark_rejected(DATA_DIR, email, job["started"])
+                except sqlite3.Error:
+                    pass  # The live status still reports the rejection.
+            _balance_jobs[email] = _balance_failure(job, failure)
 
     def worker() -> None:
         try:
-            account = next((row for row in acct.load(DATA_DIR).get("accounts", [])
-                            if row.get("email", "").casefold() == email.casefold()), None)
-            proxy = {"url": account.get("proxy_url", ""), "port": account.get("proxy_port", 0),
-                     "username": account.get("proxy_user", ""), "password": account.get("proxy_pass", "")} if account else None
             points = balance.read(SESSION_DB, email, root=ROOT, data=DATA_DIR,
                                  browser_root=BROWSER_ROOT, proxy=proxy)
-            with _balance_lock:
-                _expire_balance_syncs()
-                if _balance_jobs.get(email) is not job:
-                    return
-                if not any(a["email"].casefold() == email.casefold() and (a.get("lastLogin") or 0) <= job["started"] * 1000
-                           for a in acct.load(read_only=True)["accounts"]):
-                    _balance_jobs.pop(email, None)
-                    return
-                now = time.time()
-                balance.save(DATA_DIR, email, points, now, "online")
-                _balance_jobs[email] = {"state": "ready", "balance": points, "at": now}
-            return
         except balance.SyncError as error:
-            failure = error
+            finish(failure=error)
         except (OSError, sqlite3.Error):
-            failure = balance.SyncError("storage")
+            finish(failure=balance.SyncError("storage"))
         except Exception:
-            failure = balance.SyncError("worker")
-        with _balance_lock:
-            _expire_balance_syncs()
-            if _balance_jobs.get(email) is job:
-                if failure.reason == "needs_login":
-                    try:
-                        balance.mark_rejected(DATA_DIR, email, job["started"])
-                    except sqlite3.Error:
-                        pass  # The live status still reports the rejection.
-                _balance_jobs[email] = _balance_failure(job, failure)
+            finish(failure=balance.SyncError("worker"))
+        else:
+            finish(points=points)
 
     try:
         threading.Thread(target=worker, daemon=True).start()
     except RuntimeError:
-        with _balance_lock:
-            if _balance_jobs.get(email) is job:
-                _balance_jobs[email] = _balance_failure(job, balance.SyncError("start"))
+        finish(failure=balance.SyncError("start"))
         return {"ok": False, "msg": "无法启动余额同步，请稍后重试"}
-    return {"ok": True}
+    return {"ok": True, "syncId": job["syncId"]}
 
 
 def queue_window_run(run_id: int) -> None:
@@ -1446,7 +1461,7 @@ def build_status() -> dict:
                 row.update(loggedIn=False, needsLogin=True)
         active = accounts.get("active")
         job = _balance_jobs.get(active, {})
-        synced = {key: value for key, value in job.items() if key not in ("deadline", "started")}
+        synced = {key: job[key] for key in ("state", "syncId", "balance", "reason", "message", "summary") if key in job}
         if synced.get("state") == "syncing":
             synced["remaining"] = max(1, int(job["deadline"] - time.monotonic()) + 1)
     progress = run_history.progress(DATA_DIR, active_run, history) if active_run else None
@@ -2235,7 +2250,7 @@ class Handler(BaseHTTPRequestHandler):
             ok = acct.remove(str(body.get("email", "")))
             if ok:
                 acct.write_env()
-            result = {"ok": ok}
+            result = {"ok": True} if ok else {"ok": False, "msg": "账号正在登录或已移除，请确认账号状态"}
         elif self.path == "/api/accounts/toggle":
             ok = acct.toggle(str(body.get("email", "")), bool(body.get("enabled", True)))
             if ok:

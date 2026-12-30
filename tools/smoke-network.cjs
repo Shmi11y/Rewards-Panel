@@ -307,6 +307,18 @@ async function balanceChecks() {
         assert.ok(now-start<55000);
         assert.equal(delayedTrace.at(-1).stage,'dashboard');
         assert.equal(snapshots,4);
+        // Dashboard can redirect to the home page before its points card
+        // renders. API rejections must not hide an authenticated dashboard.
+        let homeReads = 0;
+        const homeRedirect = {...slowPage,
+            goto:async url=>{
+                location=url===dashboard?'https://rewards.bing.com/?lang=en':url;
+                return {url:()=>location,status:()=>url===dashboard?200:401};
+            },
+            evaluate:async(_,arg)=>arg?{status:401}:++homeReads<3?null:{value:2107,verified:true},
+        };
+        assert.deepEqual(await readRewardsBalance(homeRedirect,[],now+55000,true),{points:2107});
+        assert.equal(homeReads,4);
         // A form on the first, shortened attempt is not a final rejection.
         const redirectPage = {...slowPage,
             goto:async url=>{
@@ -409,7 +421,7 @@ async function interactiveLoginChecks() {
         assert.deepEqual(failure.trace.map(x=>x.code),['ERR_NAME_NOT_RESOLVED','ERR_PROXY_CONNECTION_FAILED']);
         assert.equal((await opening('ERR_NAME_NOT_RESOLVED',429)).error,'rate_limited');
 
-        const run = async ({address=home, card=()=>null, api=()=>({error:'network'}),
+        const run = async ({address=home, card=()=>null, api=()=>({error:'network'}), options={},
                             altCard, blocked=false, hint=true, deadline=60000, fromSignIn=false, tabStatus=200}={}) => {
             now = 0;
             const trace = [], tabs = [];
@@ -427,6 +439,7 @@ async function interactiveLoginChecks() {
                 }
             };
             const ctx = {
+                pages:()=>[page],
                 cookies:async()=>hint ? [{name:'RPSSecAuth'}] : [],
                 newPage:async()=>{
                     let target;
@@ -435,7 +448,7 @@ async function interactiveLoginChecks() {
                         evaluate:async (_,arg)=>arg ? {error:'network'} : altCard};
                 }
             };
-            const result = await waitForLogin(page,ctx,deadline,trace,fromSignIn);
+            const result = await waitForLogin(page,ctx,deadline,trace,fromSignIn,options);
             assert.equal(closed,tabs.length);
             assert(!onFailure);
             return {result,trace,tabs,calls};
@@ -455,15 +468,106 @@ async function interactiveLoginChecks() {
         const offline = await run({address:'https://account.microsoft.com/',fromSignIn:true,tabStatus:503});
         assert.equal(offline.tabs.length,2);
         assert.equal(offline.result.error,'network');
-        assert(now < 20000);
+        assert.equal(now,60000);
         const prompt = await run({api:({showPrompt})=>{showPrompt();return {points:99};}});
         assert.equal(prompt.result.error,'unconfirmed');
         assert.equal(prompt.calls,1);
         const broken = await run({api:({fail})=>{fail('ERR_CONNECTION_RESET');return {error:'network'};}});
         assert.equal(broken.result.error,'network');
         assert.equal(broken.calls,5);
+        assert.equal(now,60000);
         assert(broken.trace.some(t=>t.stage==='primary' && t.code==='ERR_CONNECTION_RESET'));
         assert(!JSON.stringify(broken.trace).includes('private'));
+        const recovered = await run({card:ms=>ms>=52000?stable:null});
+        assert.equal(recovered.calls,5);
+        assert.deepEqual(recovered.result,{dashboardLogin:true,points:2107});
+        const diagnostic = {};
+        const typing = await run({blocked:true,deadline:900000,options:{diagnostic,pauseMs:900000}});
+        assert.equal(typing.calls,0);
+        assert.equal(now,1800000);
+        assert.equal(diagnostic.endReason,'wait_timeout');
+        assert.equal(diagnostic.inputPending,true);
+        assert.equal(diagnostic.openPages,1);
+        const lost = {};
+        now = 0;
+        await waitForLogin({isClosed:()=>true},{pages:()=>[],browser:()=>({isConnected:()=>false})},
+            60000,[],false,{diagnostic:lost});
+        assert.equal(lost.endReason,'browser_disconnected');
+        assert.equal(lost.openPages,0);
+        const closed = {};
+        await waitForLogin({isClosed:()=>true},{pages:()=>[]},60000,[],false,{diagnostic:closed});
+        assert.equal(closed.endReason,'pages_closed');
+        assert.equal(closed.originalClosed,true);
+        // A second factor can appear between confirmation and saving. Reject
+        // the stale snapshot and resume on the new page after verification.
+        now = 0;
+        let snapshots = 0;
+        const first = {
+            isClosed:()=>snapshots>0, url:()=>home, locator:()=>({count:async()=>0}),
+            evaluate:async()=>stable,
+        };
+        const popup = {
+            ...first, isClosed:()=>false,
+            url:()=>now<10000?'https://login.live.com/proofs/check':home+'dashboard',
+        };
+        const handoff = {
+            pages:()=>snapshots?[popup]:[first],
+            cookies:async()=>[{name:'RPSSecAuth'}],
+            storageState:async()=>({snapshot:++snapshots}),
+        };
+        const saved = await waitForLogin(first,handoff,20000,[],false,{capture:true});
+        assert(now>=10000);
+        assert.equal(saved.page,popup);
+        assert.deepEqual(saved.state,{snapshot:2});
+        // An unrelated tab left behind is not a reason to wait forever.
+        const unrelated = {...popup, url:()=> 'https://other.invalid/'};
+        now = 0;
+        const ended = {};
+        await waitForLogin(first,{pages:()=>[unrelated]},20000,[],false,{diagnostic:ended});
+        assert.equal(ended.endReason,'pages_closed');
+        assert.equal(ended.openPages,0);
+        // A slow popup may outlive the original page before the first
+        // navigation commits. A later unrelated Rewards tab cannot hide a card.
+        now = 0;
+        const delayedPopup = {...popup, url:()=>now<12000?'about:blank':home+'dashboard'};
+        const slowHandoff = {...handoff, pages:()=>[delayedPopup]};
+        assert.equal((await waitForLogin(first,slowHandoff,30000)).points,2107);
+        const extra = {...popup, url:()=>home+'earn', evaluate:async()=>null};
+        const multiple = {...handoff, pages:()=>[delayedPopup,extra]};
+        assert.equal((await waitForLogin(first,multiple,30000)).points,2107);
+        now = 0;
+        const blank = {...popup, url:()=> 'about:blank'};
+        const stalled = {};
+        await waitForLogin(first,{pages:()=>[blank]},60000,[],false,{diagnostic:stalled});
+        assert.equal(stalled.endReason,'page_load_timeout');
+        assert.equal(stalled.openPages,1);
+        assert(now>=30000 && now<60000);
+        now = 0;
+        const framed = {...delayedPopup, url:()=>now<42000?'about:blank':home,
+            frames:()=>[{locator:()=>({count:async()=>Number(now<42000)})}]};
+        const inFrame = {...handoff,pages:()=>[framed]};
+        assert.equal((await waitForLogin(first,inFrame,20000,[],false,{pauseMs:40000})).points,2107);
+        // A verification challenge on a helper tab needs user interaction.
+        // The worker must leave it open and wait for its return to Rewards.
+        for (const entry of ['account','rewards','bing']) {
+            now = 0;
+            let helper, closedAt=0, challengeAt=0;
+            const origin = {...extra,url:()=>entry==='account'?'https://account.microsoft.com/':
+                entry==='bing'?home+'dashboard':home+'earn',evaluate:async(_,arg)=>arg?{error:'network'}:null};
+            const context = {
+                ...handoff, pages:()=>helper?[origin,helper]:[origin],
+                newPage:async()=>helper={
+                    ...popup,
+                    goto:async()=>{challengeAt=now;return {status:()=>200};},
+                    url:()=>now<challengeAt+8000?'https://login.live.com/proofs/check':home+'dashboard',
+                    close:async()=>{closedAt=now;helper=null;},
+                }
+            };
+            const result = await waitForLogin(origin,context,40000,[],entry==='account');
+            assert.equal(result.points,2107,entry);
+            assert.equal(closedAt,0,entry);
+            assert(now>=challengeAt+8000);
+        }
         const expired = await run({api:()=>({status:401})});
         assert.equal(expired.result.error,'unconfirmed');
         assert.equal(expired.tabs.length,0);
